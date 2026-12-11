@@ -1,0 +1,31 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { asyncHandler as h } from '../middleware/errorHandler.js';
+import { requireAuth } from '../middleware/auth.js';
+import { requireRoomRole } from '../middleware/roomAccess.js';
+import * as rooms from '../controllers/rooms.controller.js';
+import * as versions from '../controllers/versions.controller.js';
+import { explainCode } from '../controllers/ai.controller.js';
+
+const r = Router();
+r.use(requireAuth);
+
+r.get('/', h(rooms.listRooms));
+r.post('/', h(rooms.createRoom));
+r.post('/join', h(rooms.joinRoom));
+
+r.get('/:roomId', requireRoomRole('viewer'), h(rooms.getRoom));
+r.delete('/:roomId', requireRoomRole('owner'), h(rooms.deleteRoom));
+r.patch('/:roomId/share', requireRoomRole('owner'), h(rooms.updateShare));
+
+// Version history
+r.get('/:roomId/versions', requireRoomRole('viewer'), h(versions.listVersions));
+r.post('/:roomId/versions', requireRoomRole('editor'), h(versions.createVersion));
+r.get('/:roomId/versions/:versionId', requireRoomRole('viewer'), h(versions.previewVersion));
+r.post('/:roomId/versions/:versionId/restore', requireRoomRole('editor'), h(versions.restoreVersion));
+
+// AI explain (rate limited: LLM calls cost money)
+const aiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10 });
+r.post('/:roomId/explain', aiLimiter, requireRoomRole('viewer'), h(explainCode));
+
+export default r;
