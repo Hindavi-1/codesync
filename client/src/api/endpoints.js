@@ -1,4 +1,4 @@
-import { api } from './client.js';
+import { api, apiStream } from './client.js';
 
 export const authApi = {
   register: (b) => api('/auth/register', { method: 'POST', body: b }),
@@ -13,15 +13,29 @@ export const roomsApi = {
   remove: (id) => api(`/rooms/${id}`, { method: 'DELETE' }),
   join: (shareToken) => api('/rooms/join', { method: 'POST', body: { shareToken } }),
   updateShare: (id, b) => api(`/rooms/${id}/share`, { method: 'PATCH', body: b }),
+  members: (id) => api(`/rooms/${id}/members`),
+  setMemberRole: (id, userId, role) => api(`/rooms/${id}/members/${userId}`, { method: 'PATCH', body: { role } }),
+  removeMember: (id, userId) => api(`/rooms/${id}/members/${userId}`, { method: 'DELETE' }),
 };
 
 export const versionsApi = {
   list: (id) => api(`/rooms/${id}/versions`),
   create: (id, label) => api(`/rooms/${id}/versions`, { method: 'POST', body: { label } }),
-  preview: (id, vid) => api(`/rooms/${id}/versions/${vid}`),
-  restore: (id, vid) => api(`/rooms/${id}/versions/${vid}/restore`, { method: 'POST' }),
+  preview: (id, vid, fileId) => api(`/rooms/${id}/versions/${vid}?fileId=${encodeURIComponent(fileId || 'main')}`),
+  restore: (id, vid, fileId) => api(`/rooms/${id}/versions/${vid}/restore`, { method: 'POST', body: { fileId } }),
 };
 
 export const aiApi = {
-  explain: (id, code, language) => api(`/rooms/${id}/explain`, { method: 'POST', body: { code, language } }),
+  // task: 'explain' (default) | 'refactor' | 'comment'
+  explain: (id, code, language, task) => api(`/rooms/${id}/explain`, { method: 'POST', body: { code, language, task } }),
+  // Streams the answer: onToken(text) is called for each chunk. Pass an AbortSignal to cancel.
+  explainStream: (id, code, language, onToken, signal, task) =>
+    apiStream(`/rooms/${id}/explain`, {
+      body: { code, language, task },
+      signal,
+      onEvent: (event, data) => {
+        if (event === 'token') onToken(data.text);
+        else if (event === 'error') throw new Error(data.error);
+      },
+    }),
 };

@@ -1,0 +1,60 @@
+# Render Blueprint — deploys CodeSync as two services:
+#   1. codesync-server  — Web Service (Docker) running the REST API + Yjs WebSocket sync.
+#   2. codesync-client  — Static Site serving the built React (Vite) app.
+#
+# The two need each other's URLs, which only exist after the first deploy, so the four
+# cross-links below are marked `sync: false`: Render prompts for them at creation time and you
+# can edit them later under each service's Environment tab (then trigger a manual deploy).
+# See the "Deploy on Render" section in README.md for the exact values.
+services:
+  # ---------------------------------------------------------------- API + WebSocket server
+  - type: web
+    name: codesync-server
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: 4000
+      # Your static-site URL, e.g. https://codesync-client.onrender.com (no trailing slash).
+      # Comma-separate multiple origins if you also run the client locally.
+      - key: CLIENT_ORIGIN
+        sync: false
+      # MongoDB connection string — use MongoDB Atlas (free tier) for a hosted database.
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # Groq API key for the AI "Explain" feature (leave blank to disable AI).
+      - key: GROQ_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: openai/gpt-oss-20b
+      # Optional: set to scale across multiple instances (needs a Redis/Key Value URL).
+      - key: REDIS_URL
+        sync: false
+      - key: AUTO_SNAPSHOT_MINUTES
+        value: 5
+
+  # ---------------------------------------------------------------- React client (static)
+  - type: web
+    name: codesync-client
+    runtime: static
+    rootDir: client
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    envVars:
+      # Your server's REST base, e.g. https://codesync-server.onrender.com/api
+      - key: VITE_API_URL
+        sync: false
+      # Your server's WebSocket URL, e.g. wss://codesync-server.onrender.com/ws
+      - key: VITE_WS_URL
+        sync: false
+    routes:
+      # Single-page app: serve index.html for every path so /join/:token etc. work on refresh.
+      - type: rewrite
+        source: /*
+        destination: /index.html

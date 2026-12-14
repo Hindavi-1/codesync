@@ -1,8 +1,12 @@
-# Local MongoDB for development:  docker compose up -d
+# Local MongoDB (and optional Redis for multi-instance sync) for development:  docker compose up -d
 services:
   mongo:
     image: mongo:7
     ports: ["27017:27017"]
     volumes: [mongo_data:/data/db]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    profiles: ["scale"] # start with: docker compose --profile scale up -d
 volumes:
   mongo_data:

@@ -1,13 +1,14 @@
 import * as Y from 'yjs';
 import { Version } from '../models/Version.js';
 import { getOrLoadDoc, releaseIfIdle } from '../sync/docManager.js';
-import { YTEXT_KEY } from '../config/constants.js';
+import { textKeyFor } from '../config/constants.js';
 
 const toU8 = (buf) => new Uint8Array(buf.buffer ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : buf);
-const textOf = (snapshot) => {
+// A snapshot stores the whole Y.Doc, so we read the requested file's text out of it.
+const textOf = (snapshot, fileId) => {
   const d = new Y.Doc();
   Y.applyUpdate(d, toU8(snapshot));
-  return d.getText(YTEXT_KEY).toString();
+  return d.getText(textKeyFor(fileId)).toString();
 };
 
 export async function listVersions(req, res) {
@@ -32,7 +33,7 @@ export async function createVersion(req, res) {
 export async function previewVersion(req, res) {
   const v = await Version.findOne({ _id: req.params.versionId, roomId: req.room._id });
   if (!v) return res.status(404).json({ error: 'Version not found' });
-  res.json({ text: textOf(v.snapshot) });
+  res.json({ text: textOf(v.snapshot, req.query.fileId) });
 }
 
 // Restore = apply a NEW change to the live doc (history is never rewritten),
@@ -40,10 +41,10 @@ export async function previewVersion(req, res) {
 export async function restoreVersion(req, res) {
   const v = await Version.findOne({ _id: req.params.versionId, roomId: req.room._id });
   if (!v) return res.status(404).json({ error: 'Version not found' });
-  const text = textOf(v.snapshot);
+  const text = textOf(v.snapshot, req.body?.fileId);
   const doc = await getOrLoadDoc(req.room._id);
   doc.transact(() => {
-    const yt = doc.getText(YTEXT_KEY);
+    const yt = doc.getText(textKeyFor(req.body?.fileId));
     yt.delete(0, yt.length);
     yt.insert(0, text);
   }, 'restore');

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { authApi } from '../api/endpoints.js';
-import { getToken, setToken } from '../api/client.js';
+import { getToken, setToken, setUnauthorizedHandler } from '../api/client.js';
 
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
@@ -8,6 +8,9 @@ export const useAuth = () => useContext(Ctx);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(!!getToken());
+
+  // Any API call that comes back 401 (expired token, deleted user) logs us out centrally.
+  useEffect(() => { setUnauthorizedHandler(() => setUser(null)); return () => setUnauthorizedHandler(null); }, []);
 
   // Restore session on page load.
   useEffect(() => {

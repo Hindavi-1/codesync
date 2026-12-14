@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { Room } from '../models/Room.js';
 import { DocUpdate } from '../models/DocUpdate.js';
 import { Version } from '../models/Version.js';
+import { User } from '../models/User.js';
+import { applyRoleChange } from '../sync/docManager.js';
 
 const roomDto = (room, role) => ({
   id: room._id,
@@ -66,5 +68,40 @@ export async function updateShare(req, res) {
   res.json({ room: roomDto(req.room, req.role) });
 }
 
-// TODO(TRAE): PATCH /api/rooms/:roomId/members/:userId { role } and DELETE (owner only).
-// After changing a role, kick that user's live sockets (see sync/README.md TODO #1).
+// GET /api/rooms/:roomId/members  (owner only) – members with names for the share modal
+export async function listMembers(req, res) {
+  const users = await User.find({ _id: { $in: req.room.members.map((m) => m.user) } }).select('name email');
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  res.json({
+    members: req.room.members.map((m) => ({
+      userId: String(m.user),
+      role: m.role,
+      name: byId.get(String(m.user))?.name,
+      email: byId.get(String(m.user))?.email,
+    })),
+  });
+}
+
+// PATCH /api/rooms/:roomId/members/:userId { role }  (owner only)
+// The user's live sockets are updated/closed right away (see sync/docManager.js applyRoleChange).
+export async function updateMember(req, res) {
+  const { role } = req.body || {};
+  if (!['editor', 'viewer'].includes(role)) return res.status(400).json({ error: 'role must be editor or viewer' });
+  const member = req.room.members.find((m) => String(m.user) === req.params.userId);
+  if (!member) return res.status(404).json({ error: 'Member not found' });
+  member.role = role;
+  await req.room.save();
+  applyRoleChange(req.room._id, req.params.userId, role);
+  res.json({ member: { userId: req.params.userId, role } });
+}
+
+// DELETE /api/rooms/:roomId/members/:userId  (owner only) – remove a member and kick their sockets
+export async function removeMember(req, res) {
+  const before = req.room.members.length;
+  req.room.members = req.room.members.filter((m) => String(m.user) !== req.params.userId);
+  if (req.room.members.length === before) return res.status(404).json({ error: 'Member not found' });
+  await req.room.save();
+  applyRoleChange(req.room._id, req.params.userId, null);
+  res.status(204).end();
+}
+

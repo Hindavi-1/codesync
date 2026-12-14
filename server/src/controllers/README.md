@@ -1,8 +1,8 @@
 # controllers/
-Request handlers (logic per endpoint). Expected files:
+Request handlers (logic per endpoint).
 - `auth.controller.js`     – register, login, me (DONE)
-- `rooms.controller.js`    – list/create/get/delete room, join by link, members, share link (DONE; member update is a TODO)
+- `rooms.controller.js`    – list/create/get/delete room, join by link, share link, list/update/remove members (DONE)
 - `versions.controller.js` – list/create/preview/restore snapshots (DONE)
-- `ai.controller.js`       – "Explain this code" via LLM (DONE, non-streaming)
+- `ai.controller.js`       – "Explain this code" via LLM with SSE streaming + JSON fallback (DONE)
 
-TODO (TRAE): input validation (zod), pagination for rooms/versions, streaming AI response (SSE).
+Remaining idea: pagination for rooms/versions.

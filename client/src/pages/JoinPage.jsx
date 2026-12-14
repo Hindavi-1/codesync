@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import * as roomsApi from '../api/rooms.js';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { roomsApi } from '../api/endpoints.js';
 
-/** /join/:token - redeems an invite link, then opens the room. */
+/** /join/:token - redeems an invite link, then opens the room. (Wrapped in <Protected> in App.jsx.) */
 export default function JoinPage() {
   const { token } = useParams();
   const navigate = useNavigate();
   const [error, setError] = useState('');
 
   useEffect(() => {
-    roomsApi.joinRoom(token).then(({ roomId }) => navigate(`/rooms/${roomId}`, { replace: true })).catch((e) => setError(e.message));
+    let cancelled = false;
+    roomsApi.join(token)
+      .then(({ room }) => !cancelled && navigate(`/room/${room.id}`, { replace: true }))
+      .catch((e) => !cancelled && setError(e.message));
+    return () => { cancelled = true; };
   }, [token, navigate]);
 
-  return <p className="center-note">{error || 'Joining room...'}</p>;
+  if (error) return <div className="center"><p className="error">{error}</p><Link to="/">Back</Link></div>;
+  return <p className="center">Joining room…</p>;
 }

@@ -1,16 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
-import { WS_URL, YTEXT_KEY } from '../lib/constants.js';
+import { WS_URL, FILES_KEY, textKeyFor } from '../lib/constants.js';
 import { colorFor } from '../lib/colors.js';
 import { getToken } from '../api/client.js';
 
+// Must match server/src/sync/docManager.js
+const CLOSE_ROLE_CHANGED = 4001;
+const CLOSE_REMOVED = 4003;
+
+const EXT = { python: 'py', javascript: 'js' };
+const defaultName = (language) => `main.${EXT[language] || 'txt'}`;
+const newId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/-/g, '').slice(0, 8);
+
 /**
- * Connects to the sync server for one room.
- * Returns { ytext, awareness, undoManager, status, peers } (null until ready).
+ * Connects to the sync server for one room and exposes its files.
+ * Returns { ydoc, awareness, files, getText, getUndo, addFile, renameFile, deleteFile, status, peers, ready }.
+ * `files` is the room's shared file list; content for each file is a separate Y.Text.
+ * Optional callbacks: onRoleChanged() / onRemoved() fire when the owner changes or revokes our access.
  */
-export function useCollabDoc(roomId, user) {
+export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, defaultLanguage } = {}) {
+  const handlers = useRef({});
+  handlers.current = { onRoleChanged, onRemoved, defaultLanguage }; // always call the latest without reconnecting
   const [session, setSession] = useState(null);
+  const [files, setFiles] = useState([]);
   const [status, setStatus] = useState('connecting');
   const [peers, setPeers] = useState([]);
 
@@ -19,8 +32,42 @@ export function useCollabDoc(roomId, user) {
     const ydoc = new Y.Doc();
     // y-websocket builds  ws://host/ws/<roomId>?token=...
     const provider = new WebsocketProvider(WS_URL, roomId, ydoc, { params: { token: getToken() } });
-    const ytext = ydoc.getText(YTEXT_KEY);
-    const undoManager = new Y.UndoManager(ytext);
+    const filesMap = ydoc.getMap(FILES_KEY);
+
+    // Lazy per-file text + undo (created on first access, reused afterwards).
+    const texts = new Map();
+    const undos = new Map();
+    const getText = (fileId) => {
+      const key = fileId || 'main';
+      let t = texts.get(key);
+      if (!t) { t = ydoc.getText(textKeyFor(key)); texts.set(key, t); }
+      return t;
+    };
+    const getUndo = (fileId) => {
+      const key = fileId || 'main';
+      let u = undos.get(key);
+      if (!u) { u = new Y.UndoManager(getText(key)); undos.set(key, u); }
+      return u;
+    };
+
+    // Every room has at least a default file. Setting the same key twice is idempotent,
+    // so two clients racing to seed cannot create duplicates.
+    if (!filesMap.has('main')) filesMap.set('main', { name: defaultName(handlers.current.defaultLanguage), language: handlers.current.defaultLanguage || 'javascript', order: 0 });
+
+    const readFiles = () => setFiles(
+      [...filesMap.entries()].map(([id, f]) => ({ id, ...f })).sort((a, b) => (a.order || 0) - (b.order || 0) || a.id.localeCompare(b.id)),
+    );
+    readFiles();
+    filesMap.observe(readFiles);
+
+    // `order` lets a batch import keep the picked order instead of collapsing to Date.now().
+    const addFile = (name, language, order) => {
+      const id = newId();
+      filesMap.set(id, { name: name || `untitled.${EXT[language] || 'txt'}`, language, order: order ?? Date.now() });
+      return id;
+    };
+    const renameFile = (id, name) => { const f = filesMap.get(id); if (f && name) filesMap.set(id, { ...f, name }); };
+    const deleteFile = (id) => { if (id !== 'main') filesMap.delete(id); };
 
     const { color, colorLight } = colorFor(user.id);
     provider.awareness.setLocalStateField('user', { name: user.name, color, colorLight });
@@ -28,20 +75,29 @@ export function useCollabDoc(roomId, user) {
     const onStatus = ({ status: s }) => setStatus(s); // connecting | connected | disconnected
     const onAwareness = () => {
       const list = [];
-      provider.awareness.getStates().forEach((s, clientId) => s.user && list.push({ clientId, ...s.user }));
+      provider.awareness.getStates().forEach((s, clientId) => s.user && list.push({ clientId, ...s.user, file: s.file }));
       setPeers(list);
     };
     provider.on('status', onStatus);
+    // The server closes our socket with an app-specific code when the owner changes/removes our role.
+    const onClose = (event) => {
+      if (event?.code === CLOSE_ROLE_CHANGED) handlers.current.onRoleChanged?.(); // provider reconnects by itself
+      if (event?.code === CLOSE_REMOVED) { provider.disconnect(); handlers.current.onRemoved?.(); }
+    };
+    provider.on('connection-close', onClose);
     provider.awareness.on('change', onAwareness);
 
-    setSession({ ytext, awareness: provider.awareness, undoManager });
+    setSession({ ydoc, awareness: provider.awareness, getText, getUndo, addFile, renameFile, deleteFile });
     return () => {
+      provider.off('connection-close', onClose);
       provider.awareness.off('change', onAwareness);
+      filesMap.unobserve(readFiles);
       provider.destroy();
       ydoc.destroy();
       setSession(null);
+      setFiles([]);
     };
   }, [roomId, user?.id, user?.name]);
 
-  return { ...(session || {}), status, peers, ready: !!session };
+  return { ...(session || {}), files, status, peers, ready: !!session };
 }

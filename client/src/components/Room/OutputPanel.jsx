@@ -1,11 +1,17 @@
-export default function OutputPanel({ output }) {
+import Markdown from 'react-markdown';
+
+// output = { logs: string[], error: string | null, ai: string }.  `ai` is markdown (streamed from the server).
+// react-markdown renders to React elements (no raw HTML), so LLM output cannot inject scripts.
+export default function OutputPanel({ output, onClear }) {
   const { logs, error, ai } = output;
+  const empty = !ai && !logs.length && !error;
   return (
-    <pre className="output">
-      {ai && <div className="ai">{ai}</div>}
+    <div className="output">
+      {!empty && onClear && <button className="link clear" onClick={onClear}>Clear</button>}
+      {ai && <div className="ai"><Markdown>{ai}</Markdown></div>}
       {logs.map((l, i) => <div key={i}>{l}</div>)}
       {error && <div className="error">{error}</div>}
-      {!ai && !logs.length && !error && <span className="muted">Output appears here. Press ▶ Run or ✨ Explain.</span>}
-    </pre>
+      {empty && <span className="muted">Output appears here. Press ▶ Run or ✨ Explain.</span>}
+    </div>
   );
 }
