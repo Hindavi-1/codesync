@@ -4,6 +4,8 @@ export const authApi = {
   register: (b) => api('/auth/register', { method: 'POST', body: b }),
   login: (b) => api('/auth/login', { method: 'POST', body: b }),
   me: () => api('/auth/me'),
+  // Bumps the user's token version server-side, revoking every token they hold.
+  logout: () => api('/auth/logout', { method: 'POST' }),
 };
 
 export const roomsApi = {
@@ -27,7 +29,9 @@ export const versionsApi = {
 
 export const aiApi = {
   // task: 'explain' (default) | 'refactor' | 'comment'
-  explain: (id, code, language, task) => api(`/rooms/${id}/explain`, { method: 'POST', body: { code, language, task } }),
+  // For 'refactor', pass the whole file as `code` and the selected region as `selection` (optional):
+  // the model gets full-file context but returns only the rewritten selection.
+  explain: (id, code, language, task, selection) => api(`/rooms/${id}/explain`, { method: 'POST', body: { code, language, task, selection } }),
   // Streams the answer: onToken(text) is called for each chunk. Pass an AbortSignal to cancel.
   explainStream: (id, code, language, onToken, signal, task) =>
     apiStream(`/rooms/${id}/explain`, {

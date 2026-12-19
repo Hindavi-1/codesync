@@ -3,8 +3,7 @@
 **Purpose:** CodeMirror editor + presence.
 
 ## Already here (done)
-- `CodeEditor.jsx` (CodeMirror 6 + yCollab, read-only for viewers)
-- `PresenceBar.jsx` (who is online)
+- `CollabEditor.jsx` (CodeMirror 6 + yCollab, multi-file, read-only for viewers)
 
 ## Expected / TODO for TRAE
 - Language switcher (owner) that updates room language

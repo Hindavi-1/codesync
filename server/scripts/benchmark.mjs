@@ -71,7 +71,8 @@ async function main() {
       const u = i === 0 ? owner : await req('/auth/register', { name: `e${i}`, email: `e${i}-${stamp}@b.dev`, password: 'secret123' });
       if (i > 0) await req('/rooms/join', { shareToken: room.shareToken }, u.token);
       const doc = new Y.Doc();
-      const provider = new WebsocketProvider(WS, room.id, doc, { WebSocketPolyfill: WebSocket, params: { token: u.token }, disableBc: true });
+      const wsWithAuth = (url) => new WebSocket(url, ['bearer', u.token]);
+      const provider = new WebsocketProvider(WS, room.id, doc, { WebSocketPolyfill: wsWithAuth, disableBc: true });
       clients.push({ id: i, doc, provider, text: doc.getText('content') });
     }
     await until(() => clients.every((c) => c.provider.synced), 'all editors synced', 20000);

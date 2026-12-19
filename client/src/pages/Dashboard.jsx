@@ -32,6 +32,15 @@ export default function Dashboard() {
     try { const { room } = await roomsApi.join(token.trim().split('/').pop()); nav(`/room/${room.id}`); } // accepts a token or a full /join/<token> link
     catch (err) { setError(err.message); }
   };
+  // Owner-only: delete a room and everything in it. Kept off the <Link> so the card stays clickable.
+  const remove = async (e, id, title) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!window.confirm(`Delete "${title}"? This permanently removes the room for everyone.`)) return;
+    setError('');
+    try { await roomsApi.remove(id); setRooms((rs) => rs.filter((r) => r.id !== id)); }
+    catch (err) { setError(err.message); }
+  };
 
   const initials = (user?.name || '?').trim().charAt(0).toUpperCase();
 
@@ -126,6 +135,9 @@ export default function Dashboard() {
                 </div>
                 <div className="room-card-foot">
                   <span className="room-open">Open room →</span>
+                  {r.role === 'owner' && (
+                    <button type="button" className="room-del" title="Delete room" onClick={(e) => remove(e, r.id, r.title)}>Delete</button>
+                  )}
                 </div>
               </Link>
             ))}

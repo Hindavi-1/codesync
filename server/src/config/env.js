@@ -6,10 +6,20 @@ const parseOrigins = (raw) => {
   return list.length === 1 ? list[0] : list;
 };
 
+// Never sign tokens with a well-known default in production (Docker/Render set NODE_ENV=production):
+// fail loudly at startup instead of silently issuing forgeable tokens. Local dev gets a dev secret.
+const DEV_JWT_SECRET = 'dev-secret-change-me';
+const isProduction = process.env.NODE_ENV === 'production';
+const jwtSecret = process.env.JWT_SECRET || (isProduction ? '' : DEV_JWT_SECRET);
+if (!jwtSecret) throw new Error('JWT_SECRET must be set when NODE_ENV=production');
+if (jwtSecret === DEV_JWT_SECRET) {
+  console.warn('[env] JWT_SECRET is not set — using an insecure dev default. Set JWT_SECRET before deploying.');
+}
+
 export const env = Object.freeze({
   port: Number(process.env.PORT) || 4000,
   mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/collab_editor',
-  jwtSecret: process.env.JWT_SECRET || 'dev-secret-change-me',
+  jwtSecret,
   clientOrigin: parseOrigins(process.env.CLIENT_ORIGIN),
   groqKey: process.env.GROQ_API_KEY || '',
   aiModel: process.env.AI_MODEL || 'openai/gpt-oss-20b', // Groq free-tier fast model

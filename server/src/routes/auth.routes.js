@@ -12,5 +12,6 @@ const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 50 }); // brute-for
 r.post('/register', limiter, validate(registerBody), asyncHandler(c.register));
 r.post('/login', limiter, validate(loginBody), asyncHandler(c.login));
 r.get('/me', requireAuth, asyncHandler(c.me));
+r.post('/logout', requireAuth, asyncHandler(c.logout));
 
 export default r;

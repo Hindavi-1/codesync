@@ -44,6 +44,15 @@ export async function flushAll() {
   await Promise.all([...pending.keys()].map(flushRoom));
 }
 
+/** Drop buffered (not yet written) updates for a room without writing them.
+ *  Used when a room is deleted: a later flush would otherwise recreate orphan DocUpdate rows. */
+export function discardRoom(roomId) {
+  const entry = pending.get(String(roomId));
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pending.delete(String(roomId));
+}
+
 /** Replace many small rows with one full-state row (keeps the collection bounded). */
 export async function compactRoom(roomId, ydoc) {
   const count = await DocUpdate.countDocuments({ roomId });

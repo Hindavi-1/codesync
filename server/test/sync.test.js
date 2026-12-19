@@ -17,6 +17,7 @@ vi.mock('../src/services/persistence.service.js', () => ({
   queueUpdate: vi.fn(),
   flushRoom: vi.fn(async () => {}),
   compactRoom: vi.fn(async () => {}),
+  discardRoom: vi.fn(),
 }));
 
 const { getOrLoadDoc, applyRoleChange, kickUser, socketsOfUser, CLOSE_ROLE_CHANGED, CLOSE_REMOVED, releaseIfIdle } = await import('../src/sync/docManager.js');

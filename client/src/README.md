@@ -6,6 +6,6 @@
 - `main.jsx` (providers), `App.jsx` (routes)
 
 ## Expected / TODO for TRAE
-- Re-enable `React.StrictMode` once `useCollabRoom` cleanup is verified
+- Re-enable `React.StrictMode` once `useCollabDoc` cleanup is verified
 
 > Keep this file updated when you add or finish things in this folder.

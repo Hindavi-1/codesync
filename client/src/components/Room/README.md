@@ -3,3 +3,8 @@
 - `ShareModal.jsx`   – owner modal: invite link, shareRole dropdown, regenerate, member role/remove (DONE)
 - `VersionPanel.jsx` – list / save / preview / line diff vs current / restore snapshots (DONE)
 - `OutputPanel.jsx`  – shows run output, errors, streamed AI explanation as markdown + Clear button (DONE)
+- `FileTree.jsx`     – file explorer for the room's shared files (DONE)
+- `FileTabs.jsx`     – open-file tabs (DONE)
+- `CommentsPanel.jsx`– inline code comments / discussion (DONE)
+- `Terminal.jsx`     – run output / REPL view (DONE)
+- `SettingsPanel.jsx`– room settings (language, access) (DONE)

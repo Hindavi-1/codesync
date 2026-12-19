@@ -13,8 +13,12 @@ Node + Express + `ws` backend. ES modules (`"type": "module"`).
 | `src/controllers/` | Request handlers |
 | `src/services/` | Business logic that isn't HTTP (persistence of Yjs updates) |
 | `src/sync/` | The custom Yjs WebSocket sync server (the core of the project) |
+| `src/validation/` | Request body schemas |
 | `src/utils/` | Small helpers (JWT) |
+| `test/` | `vitest` suite (sync, convergence, pubsub, validation) |
+| `scripts/` | `benchmark.mjs`, `e2e.mjs` |
 | `.env.example` | Copy to `.env` |
+| `Dockerfile` | Production image for deployment |
 
 ## Run
 ```
@@ -23,6 +27,7 @@ npm install
 npm run dev
 ```
 
-## TODO for TRAE
-- Add tests (`vitest`): see `src/sync/README.md` for the convergence test idea.
-- Add Dockerfile for deployment.
+## Test
+```
+npm test
+```

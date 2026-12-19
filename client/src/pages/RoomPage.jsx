@@ -64,6 +64,8 @@ export default function RoomPage() {
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const [snapSignal, setSnapSignal] = useState(0); // bump to ask VersionPanel for a snapshot
+  const [suggestion, setSuggestion] = useState(null); // pending AI refactor: { fileId, scope, from, to, newText }
+  const [refactorPending, setRefactorPending] = useState(false); // a refactor request is in flight
   const [followId, setFollowId] = useState(null); // awareness clientId we're following
   const viewRef = useRef(null); // CodeMirror EditorView, set by CollabEditor
   const jumpRef = useRef(null); // CollabEditor's scrollToPosition(index)
@@ -78,6 +80,7 @@ export default function RoomPage() {
     // Owner changed our role: re-read it so the editor flips between read-only and editable.
     onRoleChanged: () => roomsApi.get(roomId).then((d) => setRoom(d.room)).catch((e) => setError(e.message)),
     onRemoved: () => setError('You were removed from this room.'),
+    onDeleted: () => setError('This room was deleted.'),
   });
 
   const canWrite = room?.role === 'owner' || room?.role === 'editor';
@@ -97,6 +100,8 @@ export default function RoomPage() {
     if (collab.ready && collab.files.length && !collab.files.some((f) => f.id === activeFileId)) setActiveFileId('main');
   }, [collab.files, collab.ready, activeFileId]);
   useEffect(() => { collab.awareness?.setLocalStateField('file', activeFileId); }, [collab.awareness, activeFileId]);
+  // A pending refactor review belongs to one file; drop it when the user switches away.
+  useEffect(() => { setSuggestion(null); setRefactorPending(false); }, [activeFileId]);
 
   // Following a peer also switches to the file they are in.
   useEffect(() => {
@@ -191,6 +196,52 @@ export default function RoomPage() {
   };
   const clearOutput = () => { abortRef.current?.abort(); setOutput({ logs: [], error: null, ai: '' }); };
 
+  // Refactor goes through a review step: the returned code is diffed against the current file and shown
+  // inline in the editor, where the user accepts (applies to the shared doc) or rejects it.
+  const requestRefactor = async () => {
+    const selected = sel && sel.text.trim() ? sel : null;
+    const code = getCode(); // the whole file, so the model has full context (imports, helpers, …)
+    if (!code.trim()) return;
+    const from = selected ? selected.from : 0;
+    const to = selected ? selected.to : (activeText?.length ?? 0);
+    setSel(null);
+    setPalette(false);
+    setSuggestion(null);
+    setRefactorPending(true);
+    setOutput({ logs: [], error: null, ai: 'Refactoring…' });
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    try {
+      const { explanation } = await aiApi.explain(roomId, code, room.language, 'refactor', selected ? selected.text : null);
+      if (ac.signal.aborted) return;
+      const text = String(explanation || '').replace(/^```[a-z]*\n?/i, '').replace(/```\s*$/, '');
+      if (!text.trim()) { setOutput({ logs: [], error: null, ai: '(empty response)' }); return; }
+      setSuggestion({ fileId: activeFileId, scope: selected ? 'selection' : 'file', from, to, newText: text });
+      setOutput({ logs: [], error: null, ai: '' });
+    } catch (e) {
+      if (e.name !== 'AbortError') setOutput({ logs: [], error: e.message, ai: '' });
+    } finally {
+      if (!ac.signal.aborted) setRefactorPending(false);
+    }
+  };
+  // Apply the pending refactor to the shared file as one undoable change (peers see it too).
+  const acceptSuggestion = () => {
+    const s = suggestion;
+    if (!s) return;
+    const t = collab.getText(s.fileId);
+    const undo = collab.getUndo(s.fileId);
+    const from = s.scope === 'file' ? 0 : Math.max(0, Math.min(s.from, t.length));
+    const to = s.scope === 'file' ? t.length : Math.max(from, Math.min(s.to, t.length));
+    undo?.stopCapturing();
+    collab.ydoc.transact(() => {
+      if (to > from) t.delete(from, to - from);
+      t.insert(from, s.newText);
+    });
+    undo?.stopCapturing();
+    setSuggestion(null);
+  };
+
   handlers.current = { run, explain: () => askAI('explain', getSelText() || getCode()) };
 
   // ---- files ----
@@ -262,7 +313,7 @@ export default function RoomPage() {
   const commands = [
     { id: 'run', label: '▶ Run code', hint: settings.keys.run, run },
     { id: 'explain', label: '✨ Explain selection / file', hint: settings.keys.explain, run: () => askAI('explain', getSelText() || getCode()) },
-    { id: 'refactor', label: '♻ Refactor selection', run: () => askAI('refactor', getSelText() || getCode()) },
+    { id: 'refactor', label: '♻ Refactor selection', run: requestRefactor },
     { id: 'comment-ai', label: '💬 Add comments (AI)', run: () => askAI('comment', getSelText() || getCode()) },
     { id: 'comment-new', label: '📌 Comment on line', run: () => setShowComments(true) },
     { id: 'snapshot', label: '💾 Save snapshot', hint: settings.keys.snapshot, run: () => setSnapSignal((n) => n + 1) },
@@ -317,7 +368,7 @@ export default function RoomPage() {
       {sel && (
         <div className="ai-float" style={{ top: Math.max(58, sel.top - 46), left: sel.left }}>
           <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('explain', sel.text)}>✨ Explain</button>
-          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('refactor', sel.text)}>♻ Refactor</button>
+          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={requestRefactor}>♻ Refactor</button>
           <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('comment', sel.text)}>💬 Comment</button>
         </div>
       )}
@@ -389,6 +440,10 @@ export default function RoomPage() {
                 followClientId={followId}
                 ghostEnabled={settings.aiGhost && canWrite}
                 requestCompletion={requestCompletion}
+                suggestion={suggestion && suggestion.fileId === activeFileId ? suggestion : null}
+                refactorPending={refactorPending}
+                onAcceptSuggestion={acceptSuggestion}
+                onRejectSuggestion={() => setSuggestion(null)}
               />
             )
             : <p className="center">Connecting…</p>}

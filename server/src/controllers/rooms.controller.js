@@ -3,7 +3,7 @@ import { Room } from '../models/Room.js';
 import { DocUpdate } from '../models/DocUpdate.js';
 import { Version } from '../models/Version.js';
 import { User } from '../models/User.js';
-import { applyRoleChange } from '../sync/docManager.js';
+import { applyRoleChange, closeRoom } from '../sync/docManager.js';
 
 const roomDto = (room, role) => ({
   id: room._id,
@@ -40,6 +40,9 @@ export async function getRoom(req, res) {
 }
 
 export async function deleteRoom(req, res) {
+  // Disconnect live clients + drop the in-memory doc first, so nothing flushes the doc back
+  // (which would recreate orphan DocUpdate rows) after we delete the persisted records.
+  await closeRoom(req.room._id);
   await Promise.all([
     Room.deleteOne({ _id: req.room._id }),
     DocUpdate.deleteMany({ roomId: req.room._id }),

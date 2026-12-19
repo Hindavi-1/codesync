@@ -4,7 +4,7 @@ import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { MSG_SYNC, MSG_AWARENESS, ORIGIN_LOAD, send } from './protocol.js';
-import { loadDocState, queueUpdate, flushRoom, compactRoom } from '../services/persistence.service.js';
+import { loadDocState, queueUpdate, flushRoom, compactRoom, discardRoom } from '../services/persistence.service.js';
 import { subscribeRoom, unsubscribeRoom, publishUpdate, publishAwareness, publishRoleChange } from './pubsub.js';
 
 const ORIGIN_REMOTE = 'remote'; // came from another server instance over Redis (do not re-persist or re-publish)
@@ -82,6 +82,7 @@ export function getOrLoadDoc(roomId) {
 // WebSocket close codes (4000-4999 are reserved for applications). The client listens for these.
 export const CLOSE_ROLE_CHANGED = 4001; // role changed: client should refetch the room and reconnect
 export const CLOSE_REMOVED = 4003;      // removed from the room: client must not reconnect
+export const CLOSE_ROOM_DELETED = 4004; // room deleted: client must not reconnect
 
 /** Live sockets that belong to `userId` in `roomId` (a user may have several tabs open). */
 export function socketsOfUser(roomId, userId) {
@@ -136,4 +137,23 @@ export async function releaseIfIdle(roomId) {
     docs.delete(doc.roomId);
     doc.destroy();
   }
+}
+
+/**
+ * Tear a room down for deletion: disconnect every live socket and drop the in-memory doc
+ * WITHOUT flushing it. Removing the doc from the registry first means the sockets' close
+ * handlers (removeConn -> releaseIfIdle) find nothing, so a late flush cannot recreate
+ * DocUpdate rows after the caller deletes them.
+ */
+export async function closeRoom(roomId) {
+  const key = String(roomId);
+  const doc = docs.get(key);
+  if (doc) {
+    docs.delete(key);
+    doc.conns.forEach((_, ws) => ws.close(CLOSE_ROOM_DELETED, 'Room deleted'));
+    doc.conns.clear();
+    doc.destroy();
+    await unsubscribeRoom(key);
+  }
+  discardRoom(key); // drop buffered edits too, for the same reason
 }

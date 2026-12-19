@@ -7,6 +7,7 @@ import { python } from '@codemirror/lang-python';
 import { indentUnit } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { yCollab } from 'y-codemirror.next';
+import { diffLines } from 'diff';
 import * as Y from 'yjs';
 import { AUTHORS_KEY, COMMENTS_KEY, anchorAt, resolveAnchor } from '../../lib/annotations.js';
 
@@ -128,6 +129,56 @@ const ghostField = StateField.define({
 });
 
 // ---------------------------------------------------------------------------
+// AI refactor review: inline diff (red = removed, green = added) until Accept/Reject
+// ---------------------------------------------------------------------------
+class SuggestionAddWidget extends WidgetType {
+  constructor(lines) { super(); this.lines = lines; }
+  eq(other) { return other.lines.length === this.lines.length && other.lines.every((l, i) => l === this.lines[i]); }
+  toDOM() {
+    const box = document.createElement('div');
+    box.className = 'cm-ai-add';
+    for (const line of this.lines) {
+      const row = document.createElement('div');
+      row.className = 'cm-ai-add-line';
+      row.textContent = `+ ${line}`;
+      box.appendChild(row);
+    }
+    return box;
+  }
+}
+
+const removedMark = Decoration.mark({ class: 'cm-ai-del' });
+
+// Diff the suggestion against the *current* doc, so the review stays accurate even if a peer edits meanwhile.
+const suggestionSet = (sugg, doc) => {
+  if (!sugg || !sugg.newText) return Decoration.none;
+  const from = Math.max(0, Math.min(sugg.from || 0, doc.length));
+  const to = sugg.scope === 'file' ? doc.length : Math.max(from, Math.min(sugg.to ?? from, doc.length));
+  const ranges = [];
+  let pos = from;
+  let adds = [];
+  const flushAdds = () => {
+    if (!adds.length) return;
+    ranges.push(Decoration.widget({ widget: new SuggestionAddWidget(adds), block: true, side: 1 }).range(pos));
+    adds = [];
+  };
+  for (const p of diffLines(doc.sliceString(from, to), sugg.newText)) {
+    if (p.added) { adds.push(...p.value.replace(/\n$/, '').split('\n')); continue; }
+    flushAdds();
+    if (p.removed && p.value.length) ranges.push(removedMark.range(pos, pos + p.value.length));
+    pos += p.value.length;
+  }
+  flushAdds();
+  return Decoration.set(ranges, true);
+};
+
+const suggestionExtension = (sugg) => StateField.define({
+  create: (state) => suggestionSet(sugg, state.doc),
+  update: (deco, tr) => (tr.docChanged ? suggestionSet(sugg, tr.state.doc) : deco),
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+// ---------------------------------------------------------------------------
 // Line marks: authorship tints + comment badges
 // ---------------------------------------------------------------------------
 class CommentBadge extends WidgetType {
@@ -157,6 +208,7 @@ export default function CollabEditor({
   session, fileId = 'main', me, language, readOnly, viewRef, jumpRef,
   fontSize = 14, wrap = true, tabSize = 2, diagnostics = [], inlineOutput = null,
   onSelectionChange = null, followClientId = null, ghostEnabled = false, requestCompletion = null,
+  suggestion = null, refactorPending = false, onAcceptSuggestion = null, onRejectSuggestion = null,
 }) {
   const host = useRef(null);
   const view = useRef(null);
@@ -164,6 +216,7 @@ export default function CollabEditor({
   const wrapComp = useRef(new Compartment()).current;
   const tabComp = useRef(new Compartment()).current;
   const outputComp = useRef(new Compartment()).current;
+  const suggComp = useRef(new Compartment()).current;
   const selCb = useRef(onSelectionChange); selCb.current = onSelectionChange;
   const followRef = useRef(followClientId); followRef.current = followClientId;
   const scrollToRef = useRef(null);
@@ -192,7 +245,9 @@ export default function CollabEditor({
     let ghostTimer = null;
     let ghostFetch = null;
     let ghostLastAt = 0;
-    const GHOST_COOLDOWN_MS = 4000; // cap automatic LLM calls so typing can't trip the server's 10/min limit
+    // Server caps AI calls at 10/min per user (explain + ghost text share it). 8s => ~7.5/min,
+    // so a fast typist's ghost text can't exhaust the budget and starve the Explain button.
+    const GHOST_COOLDOWN_MS = 8000;
     const clearGhost = (v) => {
       ghostText.text = ''; ghostText.pos = -1;
       if (v) v.dispatch({ effects: setGhost.of({ pos: 0, text: '' }) });
@@ -312,6 +367,7 @@ export default function CollabEditor({
         ghostField,
         markField,
         outputComp.of(inlineOutputExtension(inlineOutput)),
+        suggComp.of(suggestionExtension(suggestion)),
         EditorView.updateListener.of((u) => {
           if (u.selectionSet || u.docChanged || u.focusChanged) reportSelection(u.view);
           if (u.docChanged) {
@@ -379,7 +435,7 @@ export default function CollabEditor({
       if (viewRef) viewRef.current = null;
       if (jumpRef) jumpRef.current = null;
     };
-  }, [ytext, awareness, undoManager, ydoc, language, readOnly, viewRef, jumpRef, fontComp, wrapComp, tabComp, outputComp, fileId]);
+  }, [ytext, awareness, undoManager, ydoc, language, readOnly, viewRef, jumpRef, fontComp, wrapComp, tabComp, outputComp, suggComp, fileId]);
 
   // Jump to the followed peer as soon as following starts.
   useEffect(() => {
@@ -394,6 +450,11 @@ export default function CollabEditor({
   useEffect(() => {
     view.current?.dispatch({ effects: outputComp.reconfigure(inlineOutputExtension(inlineOutput)) });
   }, [inlineOutput, outputComp]);
+
+  // Show/refresh the inline AI refactor review as the suggestion changes.
+  useEffect(() => {
+    view.current?.dispatch({ effects: suggComp.reconfigure(suggestionExtension(suggestion)) });
+  }, [suggestion, suggComp]);
 
   // Turning ghost text off should drop any pending/visible suggestion.
   useEffect(() => {
@@ -412,5 +473,21 @@ export default function CollabEditor({
     v.dispatch(setDiagnostics(v.state, marks));
   }, [diagnostics]);
 
-  return <div className="editor" ref={host} />;
+  return (
+    <div className="editor-wrap">
+      <div className="editor" ref={host} />
+      {(suggestion || refactorPending) && (
+        <div className="ai-review-bar">
+          {suggestion ? (
+            <>
+              <button className="tool-btn ai-review-reject" onClick={onRejectSuggestion}>Reject</button>
+              <button className="tool-btn ai-review-accept" onClick={onAcceptSuggestion}>Accept</button>
+            </>
+          ) : (
+            <span className="ai-review-empty">Refactoring…</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

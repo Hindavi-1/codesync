@@ -441,6 +441,11 @@ small { margin-left: 8px; font-size: 12.5px; }
 .room-card-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .room-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
 .room-open { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; color: var(--accent-ink); }
+.room-del {
+  font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+  color: var(--muted); background: transparent; border: 1px solid var(--line); cursor: pointer;
+}
+.room-del:hover { color: #b42318; border-color: #f4b4ad; background: #fff5f4; }
 
 .chip {
   display: inline-flex; align-items: center; gap: 5px;
@@ -484,6 +489,7 @@ small { margin-left: 8px; font-size: 12.5px; }
 .main { flex: 1; display: flex; min-height: 0; }
 .editor-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .editor-col .center { flex: 1; min-height: 0; }
+.editor-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor { flex: 1; min-height: 0; overflow: auto; background: #fff; }
 .editor .cm-editor { height: 100%; }
 .editor .cm-editor.cm-focused { outline: none; }
@@ -579,6 +585,56 @@ small { margin-left: 8px; font-size: 12.5px; }
   box-shadow: 0 14px 34px -14px rgba(15, 23, 42, 0.35);
 }
 .ai-float .tool-btn { padding: 6px 9px; font-size: 12.5px; }
+
+/* Pending AI refactor review: inline diff over the live editor + Accept/Reject bar */
+.cm-ai-del {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, .12);
+  text-decoration: line-through;
+  text-decoration-color: rgba(185, 28, 28, .6);
+  border-radius: 3px;
+}
+.cm-ai-add {
+  display: block;
+  margin: 1px 18px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #bbf7d0;
+  background: #f0fdf4;
+}
+.cm-ai-add-line {
+  display: block;
+  padding: 0 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  color: #15803d;
+}
+.ai-review-bar {
+  position: absolute;
+  right: 16px; bottom: 14px;
+  z-index: 30;
+  display: flex; align-items: center; gap: 8px;
+  max-width: min(360px, calc(100% - 32px));
+  padding: 7px 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px -14px rgba(15, 23, 42, 0.35);
+  animation: pop .16s ease;
+}
+.ai-review-empty {
+  padding: 0 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.ai-review-bar .tool-btn { padding: 6px 12px; font-size: 12.5px; }
+.ai-review-accept { color: #fff; background: var(--success); border-color: transparent; }
+.ai-review-accept:hover { background: #15803d; }
+.ai-review-reject { color: var(--danger); }
+.ai-review-reject:hover { background: #fee2e2; }
 
 /* Command palette (Ctrl+K) */
 .palette-backdrop {

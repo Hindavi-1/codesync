@@ -23,7 +23,7 @@ export function AuthProvider({ children }) {
     user, loading,
     login: async (b) => handle(await authApi.login(b)),
     register: async (b) => handle(await authApi.register(b)),
-    logout: () => { setToken(null); setUser(null); },
+    logout: () => { authApi.logout().catch(() => {}); setToken(null); setUser(null); },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

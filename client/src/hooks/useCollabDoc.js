@@ -8,6 +8,7 @@ import { getToken } from '../api/client.js';
 // Must match server/src/sync/docManager.js
 const CLOSE_ROLE_CHANGED = 4001;
 const CLOSE_REMOVED = 4003;
+const CLOSE_ROOM_DELETED = 4004;
 
 const EXT = { python: 'py', javascript: 'js' };
 const defaultName = (language) => `main.${EXT[language] || 'txt'}`;
@@ -17,11 +18,12 @@ const newId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).r
  * Connects to the sync server for one room and exposes its files.
  * Returns { ydoc, awareness, files, getText, getUndo, addFile, renameFile, deleteFile, status, peers, ready }.
  * `files` is the room's shared file list; content for each file is a separate Y.Text.
- * Optional callbacks: onRoleChanged() / onRemoved() fire when the owner changes or revokes our access.
+ * Optional callbacks: onRoleChanged() / onRemoved() fire when the owner changes or revokes our access;
+ * onDeleted() fires when the room itself is deleted.
  */
-export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, defaultLanguage } = {}) {
+export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, onDeleted, defaultLanguage } = {}) {
   const handlers = useRef({});
-  handlers.current = { onRoleChanged, onRemoved, defaultLanguage }; // always call the latest without reconnecting
+  handlers.current = { onRoleChanged, onRemoved, onDeleted, defaultLanguage }; // always call the latest without reconnecting
   const [session, setSession] = useState(null);
   const [files, setFiles] = useState([]);
   const [status, setStatus] = useState('connecting');
@@ -30,8 +32,13 @@ export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, defaultLa
   useEffect(() => {
     if (!roomId || !user) return;
     const ydoc = new Y.Doc();
-    // y-websocket builds  ws://host/ws/<roomId>?token=...
-    const provider = new WebsocketProvider(WS_URL, roomId, ydoc, { params: { token: getToken() } });
+    // The JWT is sent as a WebSocket subprotocol (`Sec-WebSocket-Protocol: bearer, <token>`) instead of a
+    // URL query param, so it never ends up in proxy/access logs. y-websocket builds ws://host/ws/<roomId>.
+    // Must be a constructible function: y-websocket calls `new WebSocketPolyfill(url, protocols)`.
+    function wsWithAuth(url) {
+      return new WebSocket(url, ['bearer', getToken()]);
+    }
+    const provider = new WebsocketProvider(WS_URL, roomId, ydoc, { WebSocketPolyfill: wsWithAuth });
     const filesMap = ydoc.getMap(FILES_KEY);
 
     // Lazy per-file text + undo (created on first access, reused afterwards).
@@ -83,6 +90,7 @@ export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, defaultLa
     const onClose = (event) => {
       if (event?.code === CLOSE_ROLE_CHANGED) handlers.current.onRoleChanged?.(); // provider reconnects by itself
       if (event?.code === CLOSE_REMOVED) { provider.disconnect(); handlers.current.onRemoved?.(); }
+      if (event?.code === CLOSE_ROOM_DELETED) { provider.disconnect(); handlers.current.onDeleted?.(); }
     };
     provider.on('connection-close', onClose);
     provider.awareness.on('change', onAwareness);

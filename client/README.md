@@ -9,7 +9,7 @@ React + Vite + CodeMirror 6 + Yjs.
 | `src/api/` | REST client (fetch wrapper with JWT) |
 | `src/context/` | React context (auth) |
 | `src/pages/` | Route-level screens |
-| `src/components/Editor/` | CodeMirror + Yjs binding |
+| `src/components/editor/` | CodeMirror + Yjs binding |
 | `src/components/Room/` | Room UI pieces (toolbar, presence, versions, output) |
 | `src/hooks/` | Custom hooks (Yjs provider lifecycle) |
 | `src/lib/` | Pure helpers: constants, colors, code runner |

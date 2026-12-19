@@ -53,7 +53,10 @@ function openClient(roomId, user, token) {
   const doc = new Y.Doc();
   // disableBc: all test clients live in ONE process; without this y-websocket would sync them through
   // BroadcastChannel and bypass the server, hiding exactly what we want to test.
-  const provider = new WebsocketProvider(WS, roomId, doc, { WebSocketPolyfill: WebSocket, params: { token }, disableBc: true });
+  // Auth via WebSocket subprotocol (same as the browser client): `new WebSocket(url, ['bearer', token])`.
+  // The `ws` lib is a drop-in polyfill, so the stock y-websocket provider still speaks the usual protocol.
+  const wsWithAuth = (url) => new WebSocket(url, ['bearer', token]);
+  const provider = new WebsocketProvider(WS, roomId, doc, { WebSocketPolyfill: wsWithAuth, disableBc: true });
   provider.awareness.setLocalStateField('user', { name: user });
   const closes = [];
   provider.on('connection-close', (e) => e && closes.push(e.code));

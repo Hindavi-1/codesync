@@ -18,6 +18,7 @@ editor), Python rooms run **multi-file programs** (sibling `import`s and `open()
 | Email/password auth (JWT) + central 401 handling | Done |
 | Rooms + roles (owner / editor / viewer), invite token + `/join/:token` | Done |
 | Share modal + member management UI + kick/downgrade live sockets | Done |
+| Delete room (owner): UI button + live clients disconnected, in-memory doc dropped | Done |
 | Real-time sync (Yjs) + live cursors (Awareness) | Done |
 | Server-side permission enforcement (viewer writes dropped) | Done (verified) |
 | Persistence (debounced update log + compaction) | Done |
@@ -28,8 +29,10 @@ editor), Python rooms run **multi-file programs** (sibling `import`s and `open()
 | VS Code-style Explorer (folder tree) + file/folder upload | Done |
 | Virtual terminal (cross-platform commands on room files) | Done |
 | AI "Explain" (streaming SSE + markdown output) | Done (needs API key) |
+| AI "Refactor" (inline diff preview + Accept/Reject, applied to the shared doc) | Done (needs API key) |
 | Input validation (zod) + Vitest suite + Docker | Done |
 | Optional Redis pub/sub scaling + 12-editor benchmark | Done |
+| Hardening: helmet, fail-loud `JWT_SECRET`, token revocation, per-user AI limit, WS auth via subprotocol | Done |
 
 ## Architecture
 
@@ -76,7 +79,7 @@ Measured with 12 concurrent simulated editors against a live MongoDB + Node serv
 ```
 codesync/
 ├─ docker-compose.yml     local MongoDB (+ optional Redis under profile `scale`)
-├─ TRAE_TASKS.md          task checklist
+├─ render.yaml            one-click Render blueprint (server + client)
 ├─ docs/                  ARCHITECTURE.md, WHY_CRDT.md, benchmarks.md, demo.gif
 ├─ server/                Node + Express + ws + Dockerfile (each folder has README.md)
 │  ├─ src/{config,models,middleware,validation,routes,controllers,services,sync,utils}
@@ -211,12 +214,24 @@ Role changes apply to live connections immediately.
 **restore** it. Restoring applies as a *new* change (nothing is rewritten), so every editor stays in
 sync. Auto-snapshots also run every `AUTO_SNAPSHOT_MINUTES` while a room is active.
 
+### AI assistance (✨ Explain · ♻ Refactor)
+Select code (or nothing) and use the editor toolbar or the command palette (Ctrl/Cmd-K):
+- **✨ Explain** — streams a markdown explanation into the output panel.
+- **♻ Refactor** — the model returns refactored code, shown as an **inline diff** over the live
+  document (red = removed, green = added) with a floating **Accept / Reject** bar. Accept applies the
+  change to the shared file as one undoable Yjs transaction (peers see it too); Reject discards it.
+  With a selection, only that region is rewritten, but the **whole file is sent as context** so the
+  model won't duplicate imports or helpers. Switch files and a pending review is dropped.
+
+Requires `GROQ_API_KEY` (and `AI_MODEL`) on the server; AI calls are limited to 10/min per user.
+
 ## REST API
 | Method | Path | Min role | Description |
 |---|---|---|---|
 | POST | /api/auth/register | – | `{email,name,password}` → `{token,user}` |
 | POST | /api/auth/login | – | `{email,password}` |
 | GET | /api/auth/me | auth | Current user |
+| POST | /api/auth/logout | auth | Revoke the user's tokens (bumps token version) |
 | GET | /api/rooms | auth | Rooms I own or joined |
 | POST | /api/rooms | auth | `{title,language}` |
 | POST | /api/rooms/join | auth | `{shareToken}` |
@@ -230,11 +245,13 @@ sync. Auto-snapshots also run every `AUTO_SNAPSHOT_MINUTES` while a room is acti
 | POST | /api/rooms/:id/versions | editor | `{label}` snapshot current doc |
 | GET | /api/rooms/:id/versions/:vid | viewer | `{text}` preview |
 | POST | /api/rooms/:id/versions/:vid/restore | editor | Apply as new change |
-| POST | /api/rooms/:id/explain | viewer | `{code,language}` → SSE stream (or JSON fallback, 10/min) |
+| POST | /api/rooms/:id/explain | viewer | `{code,language,task,selection}` → SSE stream or JSON fallback; `task` = explain (default) / refactor / comment / complete; `selection` (refactor) = region to rewrite (10/min per user) |
 
 ## WebSocket protocol
-`ws://localhost:4000/ws/<roomId>?token=<JWT>`; binary y-websocket messages (`0` = sync, `1` = awareness).
-Close codes: `401`/`403`/`404` at HTTP upgrade; `4001` role changed (reconnect), `4003` removed from room.
+`ws://localhost:4000/ws/<roomId>`; the JWT travels as the `bearer` WebSocket subprotocol
+(`Sec-WebSocket-Protocol: bearer, <JWT>`), never in the query string. Binary y-websocket messages
+(`0` = sync, `1` = awareness). Close codes: `401`/`403`/`404` at HTTP upgrade; `4001` role changed
+(reconnect), `4003` removed from room, `4004` room deleted.
 
 ## Gotchas
 - Server and client must use the same `YTEXT_KEY` (`content`).

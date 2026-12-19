@@ -33,8 +33,10 @@ r.post('/:roomId/versions', requireRoomRole('editor'), validate(createVersionBod
 r.get('/:roomId/versions/:versionId', requireRoomRole('viewer'), h(versions.previewVersion));
 r.post('/:roomId/versions/:versionId/restore', requireRoomRole('editor'), h(versions.restoreVersion));
 
-// AI explain (rate limited: LLM calls cost money)
-const aiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10 });
+// AI explain (rate limited: LLM calls cost money).
+// Key by user, not IP: behind a proxy/NAT (e.g. Render) many users share one IP, which would
+// otherwise collapse everyone into a single bucket.
+const aiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10, keyGenerator: (req) => String(req.userId) });
 r.post('/:roomId/explain', aiLimiter, requireRoomRole('viewer'), validate(explainBody), h(explainCode));
 
 export default r;
