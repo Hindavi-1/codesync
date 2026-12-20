@@ -1349,3 +1349,140 @@ html[data-theme='dark'] .modal-backdrop,
 html[data-theme='dark'] .settings-backdrop { background: rgba(0, 0, 0, .55); }
 html[data-theme='dark'] .ai-review-accept { color: #06210f; }
 
+/* =====================================================================
+   Floating voice / video call bar (WebRTC)
+   ===================================================================== */
+.callbar {
+  position: fixed;
+  right: 14px;
+  bottom: 34px; /* clears the 24px status bar */
+  z-index: 38;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  user-select: none;
+}
+.callbar.placed { right: auto; bottom: auto; }
+
+/* Collapsed: a single "Join call" pill (nothing is captured until it is clicked) */
+.call-pill { display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 12px; }
+.call-status { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.call-error { font-size: 14px; color: var(--danger); }
+
+.call-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; min-width: 30px; padding: 0 9px;
+  font-size: 14px; line-height: 1;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: none;
+}
+.call-btn:hover { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
+.call-btn.join { padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; background: var(--gradient); border-color: transparent; box-shadow: var(--shadow-xs); }
+.call-btn.join:hover { color: #fff; filter: brightness(1.06); }
+.call-btn.active { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent-line); }
+.call-btn.off { color: var(--danger); background: rgba(220, 38, 38, .12); border-color: rgba(220, 38, 38, .3); }
+.call-btn.leave { padding: 0 12px; font-size: 13px; font-weight: 600; color: #fff; background: var(--danger); border-color: transparent; }
+.call-btn.leave:hover { color: #fff; background: #b91c1c; }
+
+/* Expanded panel of participant tiles */
+.call-panel { width: 300px; overflow: hidden; }
+.call-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  cursor: grab;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--line);
+}
+.call-head:active { cursor: grabbing; }
+.call-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-2); }
+.call-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+  padding: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.call-tile {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: #0b1020;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.call-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.call-tile video.mirror { transform: scaleX(-1); }
+.call-name {
+  position: absolute; left: 5px; bottom: 5px;
+  max-width: calc(100% - 10px);
+  padding: 1px 6px;
+  font-size: 10.5px; font-weight: 600; color: #fff;
+  background: rgba(15, 23, 42, .62);
+  border-radius: 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.call-error-bar { padding: 6px 10px; font-size: 12px; color: var(--danger); background: rgba(220, 38, 38, .1); border-top: 1px solid var(--line-soft); }
+.call-controls {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-soft);
+  border-top: 1px solid var(--line);
+}
+.call-controls .call-btn.leave { margin-left: auto; }
+
+html[data-theme='dark'] .call-tile { background: #0a0a0a; }
+
+/* Click a tile (or the ⤢ button) to enlarge it into a readable overlay, with zoom + fullscreen */
+.call-tile { cursor: zoom-in; }
+.call-stage-body video.mirror { transform: scaleX(-1); }
+.call-expand {
+  position: absolute; top: 5px; right: 5px;
+  display: grid; place-items: center;
+  width: 22px; height: 22px; padding: 0;
+  font-size: 12px; line-height: 1;
+  color: #fff;
+  background: rgba(15, 23, 42, .6);
+  border: none; border-radius: 6px;
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+.call-tile:hover .call-expand { opacity: 1; }
+.call-expand:hover { color: #fff; background: var(--accent); }
+
+.call-stage-backdrop {
+  position: fixed; inset: 0; z-index: 70;
+  display: grid; place-items: center;
+  padding: 24px;
+  background: rgba(6, 10, 22, .72);
+}
+.call-stage {
+  display: flex; flex-direction: column;
+  width: min(1100px, 94vw); height: min(780px, 88vh);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 30px 70px -30px rgba(0, 0, 0, .6);
+}
+.call-stage:fullscreen { width: 100vw; height: 100vh; border: none; border-radius: 0; }
+.call-stage-head {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--line);
+}
+.call-stage-title { overflow: hidden; font-size: 13px; font-weight: 600; color: var(--text-strong); text-overflow: ellipsis; white-space: nowrap; }
+.call-stage-tools { display: flex; align-items: center; gap: 6px; }
+.call-zoom { min-width: 44px; font-size: 12px; color: var(--muted); text-align: center; }
+.call-stage-body { flex: 1; min-height: 0; display: flex; overflow: auto; background: #05070f; }
+/* margin:auto centres the video when it fits and still allows scrolling once zoomed past the edges */
+.call-stage-body video { display: block; margin: auto; max-width: 100%; max-height: 100%; }
+

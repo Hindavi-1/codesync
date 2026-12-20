@@ -9,3 +9,4 @@
 - `Terminal.jsx`     – run output / REPL view (DONE)
 - `SettingsPanel.jsx`– editor prefs, theme (light / dark / system), accent, AI and keybindings (DONE)
 - `Splitter.jsx`     – draggable divider between resizable panes (DONE)
+- `CallBar.jsx`      – floating WebRTC call bar: Join pill, draggable participant tiles (click to enlarge with zoom / fit / fullscreen), mic / camera / screen-share / leave (DONE)

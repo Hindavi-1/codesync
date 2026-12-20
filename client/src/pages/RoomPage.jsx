@@ -19,6 +19,8 @@ import Terminal from '../components/Room/Terminal.jsx';
 import SettingsPanel from '../components/Room/SettingsPanel.jsx';
 import CommentsPanel from '../components/Room/CommentsPanel.jsx';
 import Splitter from '../components/Room/Splitter.jsx';
+import CallBar from '../components/Room/CallBar.jsx';
+import { useCall } from '../hooks/useCall.js';
 
 const ROLE_CLASS = { owner: 'chip-role-owner', editor: 'chip-role-editor', viewer: 'chip-role-viewer' };
 
@@ -126,6 +128,9 @@ export default function RoomPage() {
   });
 
   const canWrite = room?.role === 'owner' || room?.role === 'editor';
+  // Voice / video call for this room. Nothing is captured until the user clicks "Join call";
+  // peer ids come from the room's awareness so tiles and presence avatars line up.
+  const call = useCall(room ? roomId : null, collab.awareness);
   const activeText = collab.getText?.(activeFileId); // Y.Text for the active file
   const activeUndo = collab.getUndo?.(activeFileId);
   const me = useMemo(() => (user ? { id: user.id, name: user.name, color: colorFor(user.id).color } : null), [user]);
@@ -615,6 +620,8 @@ export default function RoomPage() {
         )}
       </div>
 
+      <CallBar call={call} peers={collab.peers} me={me} />
+
       <footer className="statusbar">
         <div className="sb-left">
           <span className="sb-item">{room.language}</span>
@@ -629,7 +636,7 @@ export default function RoomPage() {
           <span className="sb-item">Spaces: {settings.tabSize}</span>
           <span className="sb-item">UTF-8</span>
           <span className="sb-item clickable" onClick={() => updateSettings({ wrap: !settings.wrap })} title="Toggle word wrap">Wrap: {settings.wrap ? 'on' : 'off'}</span>
-          <span className="sb-item" title="People in this room">👥 {collab.peers.length + 1}</span>
+          <span className="sb-item" title="People in this room">👥 {collab.peers.length}</span>
         </div>
       </footer>
     </div>
