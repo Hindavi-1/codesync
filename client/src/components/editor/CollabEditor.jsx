@@ -6,50 +6,53 @@ import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
 import { indentUnit } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
+import { oneDark } from '@codemirror/theme-one-dark';
 import { yCollab } from 'y-codemirror.next';
 import { diffLines } from 'diff';
 import * as Y from 'yjs';
 import { AUTHORS_KEY, COMMENTS_KEY, anchorAt, resolveAnchor } from '../../lib/annotations.js';
 
-// Light, high-contrast editor chrome. Syntax colours come from CodeMirror's
-// built-in light highlight style (bundled with basicSetup).
+// Editor chrome. All colours come from CSS variables (--editor-*) so the surface,
+// gutters and cursor follow the active theme; syntax colours are added separately
+// by the One Dark highlight style when the dark theme is active.
 const baseTheme = EditorView.theme({
-  '&': { height: '100%', backgroundColor: '#ffffff', color: '#17202f' },
+  '&': { height: '100%', backgroundColor: 'var(--editor-bg)', color: 'var(--editor-fg)' },
   '.cm-scroller': {
     fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
     lineHeight: '1.7',
   },
-  '.cm-content': { padding: '16px 0', caretColor: '#4f46e5' },
+  '.cm-content': { padding: '16px 0', caretColor: 'var(--accent)' },
   '.cm-line': { padding: '0 18px' },
   '.cm-gutters': {
-    backgroundColor: '#f7f9fc',
-    color: '#a9b2c6',
+    backgroundColor: 'var(--editor-gutter-bg)',
+    color: 'var(--editor-gutter-fg)',
     border: 'none',
-    borderRight: '1px solid #e8ecf4',
+    borderRight: '1px solid var(--line-soft)',
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 12px 0 18px', minWidth: '42px' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#4f46e5', fontWeight: '600' },
-  '.cm-activeLine': { backgroundColor: 'rgba(79, 70, 229, 0.05)' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#4f46e5', borderLeftWidth: '2px' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--accent)', fontWeight: '600' },
+  '.cm-activeLine': { backgroundColor: 'var(--editor-active-line)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-    backgroundColor: 'rgba(79, 70, 229, 0.18)',
+    backgroundColor: 'var(--editor-selection)',
   },
-  '.cm-selectionMatch': { backgroundColor: 'rgba(79, 70, 229, 0.14)' },
+  '.cm-selectionMatch': { backgroundColor: 'var(--editor-selection-match)' },
   '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
-    backgroundColor: 'rgba(79, 70, 229, 0.16)',
-    outline: '1px solid rgba(79, 70, 229, 0.45)',
+    backgroundColor: 'var(--editor-selection-match)',
+    outline: '1px solid var(--accent-line)',
     borderRadius: '3px',
   },
-  '.cm-foldPlaceholder': { backgroundColor: '#eef1f7', border: 'none', color: '#5a6478', padding: '0 6px', borderRadius: '4px' },
+  '.cm-foldPlaceholder': { backgroundColor: 'var(--surface-2)', border: 'none', color: 'var(--muted)', padding: '0 6px', borderRadius: '4px' },
   '.cm-tooltip': {
-    border: '1px solid #e2e7f0',
-    backgroundColor: '#ffffff',
+    border: '1px solid var(--editor-tooltip-border)',
+    backgroundColor: 'var(--editor-tooltip-bg)',
+    color: 'var(--editor-fg)',
     borderRadius: '9px',
     boxShadow: '0 12px 30px -14px rgba(15, 23, 42, 0.28)',
     overflow: 'hidden',
   },
-  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: '#eef2ff', color: '#17202f' },
-  '.cm-panels': { backgroundColor: '#f7f9fc', color: '#17202f' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--accent-soft)', color: 'var(--editor-fg)' },
+  '.cm-panels': { backgroundColor: 'var(--surface-2)', color: 'var(--editor-fg)' },
 });
 
 const fontTheme = (px) => EditorView.theme({
@@ -206,8 +209,8 @@ const markField = StateField.define({
 
 export default function CollabEditor({
   session, fileId = 'main', me, language, readOnly, viewRef, jumpRef,
-  fontSize = 14, wrap = true, tabSize = 2, diagnostics = [], inlineOutput = null,
-  onSelectionChange = null, followClientId = null, ghostEnabled = false, requestCompletion = null,
+  fontSize = 14, wrap = true, tabSize = 2, theme = 'light', diagnostics = [], inlineOutput = null,
+  onSelectionChange = null, onCursorChange = null, followClientId = null, ghostEnabled = false, requestCompletion = null,
   suggestion = null, refactorPending = false, onAcceptSuggestion = null, onRejectSuggestion = null,
 }) {
   const host = useRef(null);
@@ -215,9 +218,11 @@ export default function CollabEditor({
   const fontComp = useRef(new Compartment()).current;
   const wrapComp = useRef(new Compartment()).current;
   const tabComp = useRef(new Compartment()).current;
+  const themeComp = useRef(new Compartment()).current;
   const outputComp = useRef(new Compartment()).current;
   const suggComp = useRef(new Compartment()).current;
   const selCb = useRef(onSelectionChange); selCb.current = onSelectionChange;
+  const curCb = useRef(onCursorChange); curCb.current = onCursorChange;
   const followRef = useRef(followClientId); followRef.current = followClientId;
   const scrollToRef = useRef(null);
   // Live refs so the (long-lived) editor effect always sees current props.
@@ -231,10 +236,12 @@ export default function CollabEditor({
     const authorsMap = ydoc.getMap(AUTHORS_KEY);
     const commentsMap = ydoc.getMap(COMMENTS_KEY);
 
-    // ---- selection reporting (drives the floating AI toolbar) ----
+    // ---- selection reporting (drives the floating AI toolbar + status bar) ----
     const reportSelection = (v) => {
-      if (!selCb.current) return;
       const { main } = v.state.selection;
+      const line = v.state.doc.lineAt(main.head);
+      curCb.current?.({ line: line.number, col: main.head - line.from + 1, sel: main.to - main.from });
+      if (!selCb.current) return;
       if (main.empty) return selCb.current(null);
       const c = v.coordsAtPos(main.from);
       selCb.current({ from: main.from, to: main.to, text: v.state.sliceDoc(main.from, main.to), top: c ? c.top : 0, left: c ? c.left : 0 });
@@ -360,6 +367,7 @@ export default function CollabEditor({
         basicSetup,
         language === 'python' ? python() : javascript(),
         baseTheme,
+        themeComp.of(theme === 'dark' ? oneDark : []),
         fontComp.of(fontTheme(fontSize)),
         wrapComp.of(wrap ? EditorView.lineWrapping : []),
         tabComp.of([EditorState.tabSize.of(tabSize), indentUnit.of(' '.repeat(tabSize))]),
@@ -435,7 +443,7 @@ export default function CollabEditor({
       if (viewRef) viewRef.current = null;
       if (jumpRef) jumpRef.current = null;
     };
-  }, [ytext, awareness, undoManager, ydoc, language, readOnly, viewRef, jumpRef, fontComp, wrapComp, tabComp, outputComp, suggComp, fileId]);
+  }, [ytext, awareness, undoManager, ydoc, language, readOnly, viewRef, jumpRef, fontComp, wrapComp, tabComp, themeComp, outputComp, suggComp, fileId]);
 
   // Jump to the followed peer as soon as following starts.
   useEffect(() => {
@@ -444,6 +452,9 @@ export default function CollabEditor({
 
   useEffect(() => { view.current?.dispatch({ effects: fontComp.reconfigure(fontTheme(fontSize)) }); }, [fontSize, fontComp]);
   useEffect(() => { view.current?.dispatch({ effects: wrapComp.reconfigure(wrap ? EditorView.lineWrapping : []) }); }, [wrap, wrapComp]);
+  useEffect(() => {
+    view.current?.dispatch({ effects: themeComp.reconfigure(theme === 'dark' ? oneDark : []) });
+  }, [theme, themeComp]);
   useEffect(() => {
     view.current?.dispatch({ effects: tabComp.reconfigure([EditorState.tabSize.of(tabSize), indentUnit.of(' '.repeat(tabSize))]) });
   }, [tabSize, tabComp]);

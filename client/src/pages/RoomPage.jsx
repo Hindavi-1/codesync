@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import JSZip from 'jszip';
 import { roomsApi, aiApi } from '../api/endpoints.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCollabDoc } from '../hooks/useCollabDoc.js';
 import { runCode } from '../lib/runner/index.js';
 import { colorFor } from '../lib/colors.js';
-import { useSettings, matchesCombo } from '../lib/settings.js';
+import { useSettings, matchesCombo, resolveTheme } from '../lib/settings.js';
 import { COMMENTS_KEY, addComment, setCommentResolved, deleteComment, resolveAnchor, anchorAt } from '../lib/annotations.js';
 import CollabEditor from '../components/editor/CollabEditor.jsx';
 import PresenceBar from '../components/Room/PresenceBar.jsx';
@@ -17,17 +18,39 @@ import FileTree from '../components/Room/FileTree.jsx';
 import Terminal from '../components/Room/Terminal.jsx';
 import SettingsPanel from '../components/Room/SettingsPanel.jsx';
 import CommentsPanel from '../components/Room/CommentsPanel.jsx';
+import Splitter from '../components/Room/Splitter.jsx';
 
 const ROLE_CLASS = { owner: 'chip-role-owner', editor: 'chip-role-editor', viewer: 'chip-role-viewer' };
 
-// Find every input() call and pick up its prompt text, so the UI can render one box per value.
-function parseInputCalls(code) {
-  const re = /(?<![\w.$])input\s*\(\s*(?:(["'`])([\s\S]*?)\1)?/g;
+// Pane sizes the user can drag. Persisted so a room reopens the way it was left.
+function useStoredSize(key, fallback) {
+  const [value, setValue] = useState(() => {
+    const n = Number(localStorage.getItem(key));
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, String(value)); } catch { /* private mode / quota */ }
+  }, [key, value]);
+  return [value, setValue];
+}
+
+// Find every stdin read and pick up its prompt text, so the UI can render one box per value.
+// Python reads via input(...), JavaScript via prompt(...); other languages have no stdin.
+const INPUT_CALL = {
+  python: /(?<![\w.$])input\s*\(\s*(?:(["'`])([\s\S]*?)\1)?/g,
+  javascript: /(?<![\w.$])prompt\s*\(\s*(?:(["'`])([\s\S]*?)\1)?/g,
+};
+function parseInputCalls(code, language) {
+  const re = INPUT_CALL[language];
+  if (!re) return [];
+  re.lastIndex = 0; // the regex is pooled, so reset state before each scan
   const out = [];
   let m;
   while ((m = re.exec(code))) out.push((m[2] || '').trim());
   return out;
 }
+// Languages whose programs can read stdin (Python input(), JavaScript prompt()).
+const hasStdin = (language) => language === 'python' || language === 'javascript';
 
 // ---- uploads -----------------------------------------------------------------
 const UPLOAD_SKIP = /(^|\/)(node_modules|\.git|__pycache__|\.venv|venv|\.next|dist|build)(\/|$)/;
@@ -55,7 +78,13 @@ export default function RoomPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [showExplorer, setShowExplorer] = useState(true);
-  const [showTerminal, setShowTerminal] = useState(true);
+  const [showVersions, setShowVersions] = useState(true);
+  const [showBottom, setShowBottom] = useState(true); // the bottom panel (Output / Terminal)
+  const [bottomTab, setBottomTab] = useState('output');
+  // Draggable pane sizes (persisted across sessions).
+  const [explorerW, setExplorerW] = useStoredSize('room.layout.explorerW', 240);
+  const [sideW, setSideW] = useStoredSize('room.layout.sideW', 320);
+  const [bottomH, setBottomH] = useStoredSize('room.layout.bottomH', 280);
   const [settings, updateSettings] = useSettings();
   const [activeFileId, setActiveFileId] = useState('main');
   const [comments, setComments] = useState([]);
@@ -71,8 +100,21 @@ export default function RoomPage() {
   const jumpRef = useRef(null); // CollabEditor's scrollToPosition(index)
   const abortRef = useRef(null); // AbortController of the running AI stream
   const handlers = useRef({}); // latest action handlers, for the global shortcut listener
+  const [theme, setTheme] = useState(() => resolveTheme(settings.theme)); // resolved light/dark, shared with the editor
+  const [cursor, setCursor] = useState({ line: 1, col: 1, sel: 0 }); // caret position, shown in the status bar
 
   useEffect(() => { roomsApi.get(roomId).then((d) => setRoom(d.room)).catch((e) => setError(e.message)); }, [roomId]);
+
+  // useSettings already applies the theme to <html>; mirror the resolved value so the editor follows,
+  // and keep reacting to the OS preference while the setting is "system".
+  useEffect(() => {
+    const sync = () => setTheme(resolveTheme(settings.theme));
+    sync();
+    if (settings.theme !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [settings.theme]);
 
   // Only connect once we know the user has access (REST check) – the WS also enforces it.
   const collab = useCollabDoc(room ? roomId : null, user, {
@@ -131,11 +173,11 @@ export default function RoomPage() {
     return () => commentsMap.unobserve(rebuild);
   }, [commentsMap, collab.ydoc, activeFileId, collab.ready]);
 
-  // One input box per input() call, kept in sync with the code as it is edited.
+  // One input box per stdin read, kept in sync with the code as it is edited.
   useEffect(() => {
-    if (!activeText || room?.language !== 'python') { setInputSlots((p) => (p.length ? [] : p)); return; }
+    if (!activeText || !hasStdin(room?.language)) { setInputSlots((p) => (p.length ? [] : p)); return; }
     const sync = () => {
-      const next = parseInputCalls(activeText.toString());
+      const next = parseInputCalls(activeText.toString(), room?.language);
       setInputSlots((prev) => (prev.length === next.length && prev.every((s, i) => s === next[i]) ? prev : next));
     };
     sync();
@@ -167,8 +209,8 @@ export default function RoomPage() {
   // Run a file (defaults to the active tab). The terminal asks for a specific file by id.
   const run = async (fileId = activeFileId) => {
     const code = collab.getText(fileId)?.toString() || '';
-    // Feed the per-input() values to the program, one per line (same order as in the code).
-    const labels = parseInputCalls(code);
+    // Feed the per-stdin values to the program, one per line (same order as in the code).
+    const labels = parseInputCalls(code, room.language);
     const stdin = labels.length ? labels.map((_, i) => runInputs[i] ?? '').join('\n') : '';
     // Python room with more than one file: hand the whole room to the runner so imports and
     // open() work (the file we run is the entry point). Single-file runs behave as before.
@@ -300,6 +342,27 @@ export default function RoomPage() {
     });
   };
 
+  // Bundle every room file into a ZIP and save it — the reverse of the explorer's folder upload.
+  const downloadZip = async () => {
+    if (!collab.files.length) return;
+    try {
+      const zip = new JSZip();
+      for (const f of collab.files) zip.file(f.name || `${f.id}.txt`, collab.getText(f.id)?.toString() || '');
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(room.title || 'room').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '') || 'room'}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setOutput({ logs: [`Downloaded ${collab.files.length} file${collab.files.length > 1 ? 's' : ''} as a ZIP.`], error: null, ai: '' });
+    } catch (e) {
+      setOutput({ logs: [], error: `Could not build the ZIP: ${e.message}`, ai: '' });
+    }
+  };
+
   // ---- comments ----
   const addCommentHere = (text) => {
     const v = viewRef.current;
@@ -310,6 +373,13 @@ export default function RoomPage() {
   };
 
   const toggleFollow = (id) => setFollowId((f) => (f === id ? null : id));
+  // Activity-bar buttons: focus a panel tab, or hide the panel if it is already showing that tab.
+  const openPanel = (tab) => {
+    if (showBottom && bottomTab === tab) setShowBottom(false);
+    else { setBottomTab(tab); setShowBottom(true); }
+  };
+  const toggleTheme = () => updateSettings({ theme: theme === 'dark' ? 'light' : 'dark' });
+  const unresolved = comments.filter((c) => !c.resolved).length;
   const commands = [
     { id: 'run', label: '▶ Run code', hint: settings.keys.run, run },
     { id: 'explain', label: '✨ Explain selection / file', hint: settings.keys.explain, run: () => askAI('explain', getSelText() || getCode()) },
@@ -318,9 +388,12 @@ export default function RoomPage() {
     { id: 'comment-new', label: '📌 Comment on line', run: () => setShowComments(true) },
     { id: 'snapshot', label: '💾 Save snapshot', hint: settings.keys.snapshot, run: () => setSnapSignal((n) => n + 1) },
     { id: 'wrap', label: '↩ Toggle word wrap', run: () => updateSettings({ wrap: !settings.wrap }) },
+    { id: 'theme', label: '🌗 Toggle light / dark theme', run: toggleTheme },
     { id: 'files', label: '📁 New file', run: addFile },
     { id: 'explorer', label: '🗂 Toggle explorer', run: () => setShowExplorer((s) => !s) },
-    { id: 'terminal', label: '>_ Toggle terminal', run: () => setShowTerminal((s) => !s) },
+    { id: 'output', label: '▤ Toggle output panel', run: () => openPanel('output') },
+    { id: 'terminal', label: '>_ Toggle terminal', run: () => openPanel('terminal') },
+    { id: 'versions', label: '🕓 Toggle version history', run: () => setShowVersions((s) => !s) },
     { id: 'settings', label: '⚙ Settings', run: () => setShowSettings(true) },
     { id: 'clear', label: '🧹 Clear output', run: clearOutput },
   ];
@@ -331,6 +404,8 @@ export default function RoomPage() {
     else if (e.key === 'Enter') { e.preventDefault(); const c = filtered[active]; if (c) { c.run(); setPalette(false); } }
     else if (e.key === 'Escape') setPalette(false);
   };
+  // Never let the bottom panel grow past most of the viewport.
+  const maxBottom = Math.max(200, Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.62));
 
   return (
     <div className="room">
@@ -347,14 +422,6 @@ export default function RoomPage() {
           )}
         </div>
         <div className="actions">
-          <div className="editor-tools">
-            <button className={`tool-btn${showExplorer ? ' active' : ''}`} onClick={() => setShowExplorer((s) => !s)} title="Toggle file explorer">🗂</button>
-            <button className={`tool-btn${showTerminal ? ' active' : ''}`} onClick={() => setShowTerminal((s) => !s)} title="Toggle terminal">&gt;_</button>
-            <button className={`tool-btn${settings.wrap ? ' active' : ''}`} onClick={() => updateSettings({ wrap: !settings.wrap })} title="Toggle word wrap">↩ Wrap</button>
-            <button className={`tool-btn${showComments ? ' active' : ''}`} onClick={() => setShowComments((s) => !s)} title="Show comments">💬{comments.filter((c) => !c.resolved).length ? ` ${comments.filter((c) => !c.resolved).length}` : ''}</button>
-            <button className="tool-btn" onClick={() => setShowSettings(true)} title="Settings">⚙</button>
-            <button className="tool-btn" onClick={() => { setQ(''); setActive(0); setPalette(true); }} title="Command palette">⌘K</button>
-          </div>
           <PresenceBar peers={collab.peers} status={collab.status} onFollow={toggleFollow} activeId={followId} />
           <button className="primary" onClick={() => run()}>▶ Run</button>
           <button onClick={() => askAI('explain', getSelText() || getCode())} title="Explain the selected code (or the whole file) with AI">✨ Explain</button>
@@ -397,16 +464,37 @@ export default function RoomPage() {
       )}
 
       <div className="main">
+        <nav className="activity" aria-label="Activity bar">
+          <button className={`activity-btn${showExplorer ? ' active' : ''}`} onClick={() => setShowExplorer((s) => !s)} title="Explorer">🗂</button>
+          <button className={`activity-btn${showVersions ? ' active' : ''}`} onClick={() => setShowVersions((s) => !s)} title="Version history">🕓</button>
+          <button className={`activity-btn${showComments ? ' active' : ''}`} onClick={() => setShowComments((s) => !s)} title="Comments">
+            💬{unresolved > 0 && <span className="activity-badge">{unresolved}</span>}
+          </button>
+          <button className={`activity-btn${showBottom && bottomTab === 'output' ? ' active' : ''}`} onClick={() => openPanel('output')} title="Output panel">▤</button>
+          <button className={`activity-btn${showBottom && bottomTab === 'terminal' ? ' active' : ''}`} onClick={() => openPanel('terminal')} title="Terminal">&gt;_</button>
+          <div className="activity-spacer" />
+          <button className="activity-btn" onClick={() => { setQ(''); setActive(0); setPalette(true); }} title="Command palette (Ctrl+K)">⌘</button>
+          <button className="activity-btn" onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
+            {theme === 'dark' ? '☀' : '🌙'}
+          </button>
+          <button className="activity-btn" onClick={() => setShowSettings(true)} title="Settings">⚙</button>
+        </nav>
         {showExplorer && (
-          <FileTree
-            files={collab.files}
-            activeId={activeFileId}
-            onSelect={selectFile}
-            canWrite={canWrite}
-            onAdd={addFile}
-            onDelete={removeFile}
-            onImport={importFiles}
-          />
+          <>
+            <div className="explorer-pane" style={{ width: explorerW }}>
+              <FileTree
+                files={collab.files}
+                activeId={activeFileId}
+                onSelect={selectFile}
+                canWrite={canWrite}
+                onAdd={addFile}
+                onDelete={removeFile}
+                onImport={importFiles}
+                onDownload={downloadZip}
+              />
+            </div>
+            <Splitter orientation="vertical" value={explorerW} min={180} max={520} onChange={setExplorerW} />
+          </>
         )}
         <div className="editor-col">
           <FileTabs
@@ -434,9 +522,11 @@ export default function RoomPage() {
                 fontSize={settings.fontSize}
                 wrap={settings.wrap}
                 tabSize={settings.tabSize}
+                theme={theme}
                 diagnostics={diagnostics}
                 inlineOutput={output}
                 onSelectionChange={setSel}
+                onCursorChange={setCursor}
                 followClientId={followId}
                 ghostEnabled={settings.aiGhost && canWrite}
                 requestCompletion={requestCompletion}
@@ -447,58 +537,101 @@ export default function RoomPage() {
               />
             )
             : <p className="center">Connecting…</p>}
-          {room.language === 'python' && inputSlots.length > 0 && (
-            <div className="run-input">
-              <div className="run-input-head">
-                Program input
-                <span className="muted"> — {inputSlots.length} value{inputSlots.length > 1 ? 's' : ''} read by input()</span>
-              </div>
-              <div className="run-input-grid">
-                {inputSlots.map((label, i) => (
-                  <label className="run-field" key={i}>
-                    <span className="run-field-label" title={label || `Input ${i + 1}`}>{label || `Input ${i + 1}`}</span>
-                    <input
-                      type="text"
-                      spellCheck={false}
-                      placeholder="value"
-                      value={runInputs[i] ?? ''}
-                      onChange={(e) => setInputAt(i, e.target.value)}
+          {showBottom && (
+            <>
+              <Splitter orientation="horizontal" invert value={bottomH} min={120} max={maxBottom} onChange={setBottomH} />
+              <div className="bottom-panel" style={{ height: bottomH }}>
+                <div className="panel-tabs">
+                  <button className={`panel-tab${bottomTab === 'output' ? ' active' : ''}`} onClick={() => setBottomTab('output')}>Output</button>
+                  <button className={`panel-tab${bottomTab === 'terminal' ? ' active' : ''}`} onClick={() => setBottomTab('terminal')}>Terminal</button>
+                  <span className="panel-spacer" />
+                  <button className="panel-x" onClick={() => setShowBottom(false)} title="Hide panel">✕</button>
+                </div>
+                <div className="panel-body">
+                  {bottomTab === 'output' ? (
+                    <>
+                      {hasStdin(room.language) && inputSlots.length > 0 && (
+                        <div className="run-input">
+                          <div className="run-input-head">
+                            Program input
+                            <span className="muted"> — {inputSlots.length} value{inputSlots.length > 1 ? 's' : ''} read by {room.language === 'python' ? 'input()' : 'prompt()'}</span>
+                          </div>
+                          <div className="run-input-grid">
+                            {inputSlots.map((label, i) => (
+                              <label className="run-field" key={i}>
+                                <span className="run-field-label" title={label || `Input ${i + 1}`}>{label || `Input ${i + 1}`}</span>
+                                <input
+                                  type="text"
+                                  spellCheck={false}
+                                  placeholder="value"
+                                  value={runInputs[i] ?? ''}
+                                  onChange={(e) => setInputAt(i, e.target.value)}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <OutputPanel output={output} onClear={clearOutput} />
+                    </>
+                  ) : (
+                    <Terminal
+                      files={collab.files}
+                      canWrite={canWrite}
+                      language={room.language}
+                      userName={user?.name}
+                      readText={(id) => collab.getText(id).toString()}
+                      addFile={(name, language, order) => collab.addFile(name, language, order)}
+                      writeText={(id, content) => { const t = collab.getText(id); t.delete(0, t.length); if (content) t.insert(0, content); }}
+                      renameFile={(id, name) => collab.renameFile(id, name)}
+                      deleteFile={(id) => collab.deleteFile(id)}
+                      onOpen={(id) => setActiveFileId(id)}
+                      onRun={(id) => run(id || activeFileId)}
+                      onClose={() => setShowBottom(false)}
                     />
-                  </label>
-                ))}
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-          <OutputPanel output={output} onClear={clearOutput} />
-          {showTerminal && (
-            <Terminal
-              files={collab.files}
-              canWrite={canWrite}
-              language={room.language}
-              userName={user?.name}
-              readText={(id) => collab.getText(id).toString()}
-              addFile={(name, language, order) => collab.addFile(name, language, order)}
-              writeText={(id, content) => { const t = collab.getText(id); t.delete(0, t.length); if (content) t.insert(0, content); }}
-              renameFile={(id, name) => collab.renameFile(id, name)}
-              deleteFile={(id) => collab.deleteFile(id)}
-              onOpen={(id) => setActiveFileId(id)}
-              onRun={(id) => run(id || activeFileId)}
-              onClose={() => setShowTerminal(false)}
-            />
+            </>
           )}
         </div>
-        <VersionPanel roomId={roomId} canWrite={canWrite} fileId={activeFileId} getCurrentText={getCode} saveSignal={snapSignal} />
-        {showComments && (
-          <CommentsPanel
-            comments={comments}
-            canWrite={canWrite}
-            onAdd={addCommentHere}
-            onJump={(index) => index != null && jumpRef.current?.(index)}
-            onResolve={(id, v) => setCommentResolved(commentsMap, id, v)}
-            onDelete={(id) => deleteComment(commentsMap, id)}
-          />
+        {(showVersions || showComments) && (
+          <>
+            <Splitter orientation="vertical" invert value={sideW} min={240} max={560} onChange={setSideW} />
+            <aside className="side" style={{ width: sideW }}>
+              {showVersions && <VersionPanel roomId={roomId} canWrite={canWrite} fileId={activeFileId} getCurrentText={getCode} saveSignal={snapSignal} />}
+              {showComments && (
+                <CommentsPanel
+                  comments={comments}
+                  canWrite={canWrite}
+                  onAdd={addCommentHere}
+                  onJump={(index) => index != null && jumpRef.current?.(index)}
+                  onResolve={(id, v) => setCommentResolved(commentsMap, id, v)}
+                  onDelete={(id) => deleteComment(commentsMap, id)}
+                />
+              )}
+            </aside>
+          </>
         )}
       </div>
+
+      <footer className="statusbar">
+        <div className="sb-left">
+          <span className="sb-item">{room.language}</span>
+          <span className="sb-item">you are {room.role}</span>
+          <span className={`sb-item ${collab.status === 'connected' ? 'sb-ok' : collab.status === 'disconnected' ? 'sb-err' : 'sb-warn'}`}>
+            ● {collab.status}
+          </span>
+        </div>
+        <div className="sb-right">
+          <span className="sb-item">Ln {cursor.line}, Col {cursor.col}</span>
+          {cursor.sel > 0 && <span className="sb-item">Sel {cursor.sel}</span>}
+          <span className="sb-item">Spaces: {settings.tabSize}</span>
+          <span className="sb-item">UTF-8</span>
+          <span className="sb-item clickable" onClick={() => updateSettings({ wrap: !settings.wrap })} title="Toggle word wrap">Wrap: {settings.wrap ? 'on' : 'off'}</span>
+          <span className="sb-item" title="People in this room">👥 {collab.peers.length + 1}</span>
+        </div>
+      </footer>
     </div>
   );
 }

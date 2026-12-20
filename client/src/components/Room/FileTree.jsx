@@ -113,7 +113,7 @@ function Branch({ node, prefix, depth, collapsed, onToggle, activeId, onSelect, 
 }
 
 /** VS Code-style explorer: the room's files as a collapsible folder tree. */
-export default function FileTree({ files, activeId, onSelect, canWrite, onAdd, onDelete, onImport }) {
+export default function FileTree({ files, activeId, onSelect, canWrite, onAdd, onDelete, onImport, onDownload }) {
   const [collapsed, setCollapsed] = useState(() => new Set());
   const filesInput = useRef(null);
   const folderInput = useRef(null);
@@ -134,14 +134,17 @@ export default function FileTree({ files, activeId, onSelect, canWrite, onAdd, o
     <aside className="explorer">
       <div className="ex-head">
         <span className="ex-title">Explorer</span>
-        {canWrite && (
-          <div className="ex-actions">
-            <button className="ex-act" title="New file" onClick={onAdd}>+</button>
-            <button className="ex-act" title="Upload files" onClick={() => filesInput.current?.click()}>⬆</button>
-            <button className="ex-act" title="Upload a folder" onClick={() => folderInput.current?.click()}>📁</button>
-            <button className="ex-act" title={allClosed ? 'Expand all' : 'Collapse all'} onClick={toggleAll}>{allClosed ? '⇕' : '⇅'}</button>
-          </div>
-        )}
+        <div className="ex-actions">
+          {canWrite && (
+            <>
+              <button className="ex-act" title="New file" onClick={onAdd}>+</button>
+              <button className="ex-act" title="Upload files" onClick={() => filesInput.current?.click()}>⬆</button>
+              <button className="ex-act" title="Upload a folder" onClick={() => folderInput.current?.click()}>📁</button>
+            </>
+          )}
+          <button className="ex-act" title="Download room as ZIP" onClick={onDownload} disabled={!files.length}>⬇</button>
+          {canWrite && <button className="ex-act" title={allClosed ? 'Expand all' : 'Collapse all'} onClick={toggleAll}>{allClosed ? '⇕' : '⇅'}</button>}
+        </div>
       </div>
       <div className="ex-tree">
         {files.length

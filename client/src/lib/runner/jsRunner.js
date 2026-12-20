@@ -1,5 +1,6 @@
 // Executes JS in a throw-away Web Worker: no DOM, no cookies, killable on timeout.
 // - top-level `await` works (code is run as the body of an async function)
+// - `prompt()` reads from the lines supplied for this run (browsers block a real prompt() in workers)
 // - output is capped (see output.js); hitting the cap stops the worker
 import { createOutput } from './output.js';
 
@@ -8,10 +9,21 @@ const WORKER_SRC = `
   ['log','info','warn','error'].forEach((k) => {
     console[k] = (...a) => postMessage({ type: 'log', text: (k==='log'||k==='info' ? '' : k + ': ') + a.map(fmt).join(' ') });
   });
+  // stdin: prompt() pulls from the lines sent with this run and echoes "prompt + value" (like a terminal).
+  let __stdin = [];
+  let __stdinAt = 0;
+  globalThis.prompt = (message) => {
+    const value = __stdinAt < __stdin.length ? __stdin[__stdinAt++] : '';
+    if (message != null && String(message).length) console.log(String(message) + value);
+    return value;
+  };
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   addEventListener('unhandledrejection', (e) => postMessage({ type: 'error', text: 'Unhandled promise rejection: ' + String(e.reason) }));
   onmessage = async (e) => {
-    try { await new AsyncFunction(e.data)(); } catch (err) { postMessage({ type: 'error', text: String(err), stack: err && err.stack }); }
+    const job = typeof e.data === 'string' ? { code: e.data } : e.data;
+    __stdin = job.input ? String(job.input).split('\\n') : [];
+    __stdinAt = 0;
+    try { await new AsyncFunction(job.code)(); } catch (err) { postMessage({ type: 'error', text: String(err), stack: err && err.stack }); }
     postMessage({ type: 'done' });
   };
 `;
@@ -27,7 +39,7 @@ function lineFromStack(stack, message) {
   return line > 0 ? line : null;
 }
 
-export function runJavaScript(code, timeoutMs = 5000) {
+export function runJavaScript(code, input = '', timeoutMs = 5000) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
     const worker = new Worker(url);
@@ -50,6 +62,6 @@ export function runJavaScript(code, timeoutMs = 5000) {
       else if (data.type === 'done') finish();
     };
     worker.onerror = (e) => { result.error = e.message; finish(); };
-    worker.postMessage(code);
+    worker.postMessage({ code, input });
   });
 }

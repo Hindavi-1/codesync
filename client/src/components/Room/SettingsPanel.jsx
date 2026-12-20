@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ACCENTS } from '../../lib/settings.js';
+import { ACCENTS, THEMES } from '../../lib/settings.js';
 
 const KEY_ACTIONS = [
   { id: 'run', label: 'Run code' },
@@ -63,10 +63,22 @@ export default function SettingsPanel({ settings, update, onClose }) {
         </section>
 
         <section>
+          <h5>Appearance</h5>
+          <div className="segmented segmented-3">
+            {THEMES.map((t) => (
+              <button key={t.id} className={settings.theme === t.id ? 'active' : ''} onClick={() => update({ theme: t.id })}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <p className="hint">“System” follows your OS light/dark setting.</p>
+        </section>
+
+        <section>
           <h5>Accent</h5>
           <div className="swatches">
             {Object.entries(ACCENTS).map(([id, a]) => (
-              <button key={id} className={`swatch${settings.accent === id ? ' active' : ''}`} style={{ background: a.accent }}
+              <button key={id} className={`swatch${settings.accent === id ? ' active' : ''}`} style={{ background: a.light.accent }}
                 title={a.label} aria-label={a.label} onClick={() => update({ accent: id })} />
             ))}
           </div>

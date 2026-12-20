@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
+import { IndexeddbPersistence } from 'y-indexeddb';
 import { WS_URL, FILES_KEY, textKeyFor } from '../lib/constants.js';
 import { colorFor } from '../lib/colors.js';
 import { getToken } from '../api/client.js';
@@ -16,6 +17,7 @@ const newId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).r
 
 /**
  * Connects to the sync server for one room and exposes its files.
+ * The document is also persisted to IndexedDB, so a reload restores the room offline and re-syncs later.
  * Returns { ydoc, awareness, files, getText, getUndo, addFile, renameFile, deleteFile, status, peers, ready }.
  * `files` is the room's shared file list; content for each file is a separate Y.Text.
  * Optional callbacks: onRoleChanged() / onRemoved() fire when the owner changes or revokes our access;
@@ -32,6 +34,9 @@ export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, onDeleted
   useEffect(() => {
     if (!roomId || !user) return;
     const ydoc = new Y.Doc();
+    // Offline persistence: every update is mirrored to IndexedDB under the room's id, so a reload
+    // (even with no network) restores the room from local storage and re-syncs once the socket is back.
+    const persistence = new IndexeddbPersistence(`codesync:${roomId}`, ydoc);
     // The JWT is sent as a WebSocket subprotocol (`Sec-WebSocket-Protocol: bearer, <token>`) instead of a
     // URL query param, so it never ends up in proxy/access logs. y-websocket builds ws://host/ws/<roomId>.
     // Must be a constructible function: y-websocket calls `new WebSocketPolyfill(url, protocols)`.
@@ -101,6 +106,7 @@ export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, onDeleted
       provider.awareness.off('change', onAwareness);
       filesMap.unobserve(readFiles);
       provider.destroy();
+      persistence.destroy(); // closes the IndexedDB handle but keeps the stored data for next time
       ydoc.destroy();
       setSession(null);
       setFiles([]);
