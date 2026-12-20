@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { ACCENTS, THEMES } from '../../lib/settings.js';
 
 const KEY_ACTIONS = [
@@ -39,7 +40,7 @@ export default function SettingsPanel({ settings, update, onClose }) {
   return (
     <div className="settings-backdrop" onClick={onClose}>
       <div className="settings" onClick={(e) => e.stopPropagation()}>
-        <div className="settings-head"><b>Settings</b><button className="ghost" onClick={onClose}>✕</button></div>
+        <div className="settings-head"><b>Settings</b><button className="ghost" onClick={onClose}><X size={16} /></button></div>
 
         <section>
           <h5>Editor</h5>

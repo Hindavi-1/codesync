@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
+import { X, Plus, Upload, FolderUp } from 'lucide-react';
 
 // Tabs show the file name only; its folder lives in the explorer tree and the tooltip.
 const baseName = (n) => String(n || '').split('/').pop();
 
-/** A tab bar over the room's shared file list. Rename = double-click, delete = ×, add = +, upload = ⬆/📁. */
+/** A tab bar over the room's shared file list. Rename = double-click, delete = the close button, add = +, upload = the upload buttons. */
 export default function FileTabs({ files, activeId, onSelect, canWrite, onAdd, onRename, onDelete, onImport }) {
   const [editing, setEditing] = useState(null); // id currently being renamed
   const [draft, setDraft] = useState('');
@@ -46,16 +47,16 @@ export default function FileTabs({ files, activeId, onSelect, canWrite, onAdd, o
               title="Delete file"
               onClick={(e) => { e.stopPropagation(); if (confirm(`Delete ${f.name}? This cannot be undone.`)) onDelete(f.id); }}
             >
-              ×
+              <X size={13} />
             </button>
           )}
         </div>
       ))}
-      {canWrite && <button className="file-add" title="New file" onClick={onAdd}>+</button>}
+      {canWrite && <button className="file-add" title="New file" onClick={onAdd}><Plus size={17} /></button>}
       {canWrite && (
         <>
-          <button className="file-up" title="Upload files" onClick={() => filesInput.current?.click()}>⬆</button>
-          <button className="file-up" title="Upload a folder" onClick={() => folderInput.current?.click()}>📁</button>
+          <button className="file-up" title="Upload files" onClick={() => filesInput.current?.click()}><Upload size={15} /></button>
+          <button className="file-up" title="Upload a folder" onClick={() => folderInput.current?.click()}><FolderUp size={15} /></button>
           <input ref={filesInput} type="file" multiple hidden onChange={pick} />
           <input ref={folderInput} type="file" hidden {...{ webkitdirectory: '' }} onChange={pick} />
         </>

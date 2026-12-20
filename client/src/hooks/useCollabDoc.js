@@ -87,7 +87,8 @@ export function useCollabDoc(roomId, user, { onRoleChanged, onRemoved, onDeleted
     const onStatus = ({ status: s }) => setStatus(s); // connecting | connected | disconnected
     const onAwareness = () => {
       const list = [];
-      provider.awareness.getStates().forEach((s, clientId) => s.user && list.push({ clientId, ...s.user, file: s.file }));
+      // `call` is set (via useCall) while a peer is in the voice/video call: { mic, cam, screen }.
+      provider.awareness.getStates().forEach((s, clientId) => s.user && list.push({ clientId, ...s.user, file: s.file, call: s.call }));
       setPeers(list);
     };
     provider.on('status', onStatus);

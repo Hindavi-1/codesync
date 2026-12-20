@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { execute } from '../../lib/shell.js';
 
 /**
@@ -71,7 +72,7 @@ export default function Terminal({
       <div className="term-head">
         <span className="term-title">Terminal</span>
         <span className="term-hint">runs on this room's files · accepts Linux/macOS and PowerShell/CMD commands</span>
-        <button className="term-x" title="Close terminal" onClick={(e) => { e.stopPropagation(); onClose?.(); }}>×</button>
+        <button className="term-x" title="Close terminal" onClick={(e) => { e.stopPropagation(); onClose?.(); }}><X size={14} /></button>
       </div>
       <div className="term-body" ref={scrollRef}>
         {!lines.length && (

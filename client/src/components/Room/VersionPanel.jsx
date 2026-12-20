@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { diffLines } from 'diff';
+import { RefreshCw } from 'lucide-react';
 import { versionsApi } from '../../api/endpoints.js';
 
 /** Line diff from the old (version) text to the new (current) text: green = added since, red = removed since. */
@@ -52,7 +53,7 @@ export default function VersionPanel({ roomId, canWrite, getCurrentText, saveSig
         <div className="row">
           <input placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
           <button onClick={save}>Save</button>
-          <button className="link" title="Refresh list (auto-snapshots appear here)" onClick={load}>↻</button>
+          <button className="link" title="Refresh list (auto-snapshots appear here)" onClick={load}><RefreshCw size={13} /></button>
         </div>
       )}
       <ul>

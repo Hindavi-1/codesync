@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import JSZip from 'jszip';
+import {
+  ArrowLeft, Eye, Play, Sparkles, Wand2, MessageSquare, MapPin, Save, WrapText, SunMoon,
+  FilePlus, FolderTree, PanelBottom, SquareTerminal, History, Settings, Eraser, Headset, Users, X,
+  Command, Sun, Moon,
+} from 'lucide-react';
 import { roomsApi, aiApi } from '../api/endpoints.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCollabDoc } from '../hooks/useCollabDoc.js';
@@ -19,7 +24,7 @@ import Terminal from '../components/Room/Terminal.jsx';
 import SettingsPanel from '../components/Room/SettingsPanel.jsx';
 import CommentsPanel from '../components/Room/CommentsPanel.jsx';
 import Splitter from '../components/Room/Splitter.jsx';
-import CallBar from '../components/Room/CallBar.jsx';
+import CallPanel, { CallControls } from '../components/Room/CallPanel.jsx';
 import { useCall } from '../hooks/useCall.js';
 
 const ROLE_CLASS = { owner: 'chip-role-owner', editor: 'chip-role-editor', viewer: 'chip-role-viewer' };
@@ -104,6 +109,8 @@ export default function RoomPage() {
   const handlers = useRef({}); // latest action handlers, for the global shortcut listener
   const [theme, setTheme] = useState(() => resolveTheme(settings.theme)); // resolved light/dark, shared with the editor
   const [cursor, setCursor] = useState({ line: 1, col: 1, sel: 0 }); // caret position, shown in the status bar
+  const [callToasts, setCallToasts] = useState([]); // "X joined the call" notices for other users
+  const knownCallersRef = useRef(null); // awareness clientIds that were already in the call (avoids re-notifying)
 
   useEffect(() => { roomsApi.get(roomId).then((d) => setRoom(d.room)).catch((e) => setError(e.message)); }, [roomId]);
 
@@ -128,8 +135,8 @@ export default function RoomPage() {
   });
 
   const canWrite = room?.role === 'owner' || room?.role === 'editor';
-  // Voice / video call for this room. Nothing is captured until the user clicks "Join call";
-  // peer ids come from the room's awareness so tiles and presence avatars line up.
+  // Voice / video call for this room. The room is already collaborative, so there is no "join" step:
+  // the first device button press starts the call. Peer ids come from the room's awareness.
   const call = useCall(room ? roomId : null, collab.awareness);
   const activeText = collab.getText?.(activeFileId); // Y.Text for the active file
   const activeUndo = collab.getUndo?.(activeFileId);
@@ -156,6 +163,23 @@ export default function RoomPage() {
     const peer = collab.peers.find((p) => p.clientId === followId);
     if (peer?.file && peer.file !== activeFileId && collab.files.some((f) => f.id === peer.file)) setActiveFileId(peer.file);
   }, [followId, collab.peers, collab.files, activeFileId]);
+
+  // Notify us when someone else starts a call. We compare the set of awareness clients carrying a
+  // `call` field, so mic/camera toggles on an existing caller do not re-notify.
+  useEffect(() => {
+    const prev = knownCallersRef.current;
+    const seen = new Set();
+    for (const p of collab.peers) {
+      if (!p.call) continue;
+      seen.add(p.clientId);
+      if (prev && p.clientId !== collab.awareness?.clientID && !prev.has(p.clientId)) {
+        const id = `${p.clientId}-${Date.now()}`;
+        setCallToasts((list) => [...list, { id, name: p.name || 'Someone' }]);
+        setTimeout(() => setCallToasts((list) => list.filter((t) => t.id !== id)), 6000);
+      }
+    }
+    knownCallersRef.current = seen;
+  }, [collab.peers, collab.awareness]);
 
   // Mirror the active file's comments into React state (resolved against the live Y.Doc).
   useEffect(() => {
@@ -386,21 +410,21 @@ export default function RoomPage() {
   const toggleTheme = () => updateSettings({ theme: theme === 'dark' ? 'light' : 'dark' });
   const unresolved = comments.filter((c) => !c.resolved).length;
   const commands = [
-    { id: 'run', label: '▶ Run code', hint: settings.keys.run, run },
-    { id: 'explain', label: '✨ Explain selection / file', hint: settings.keys.explain, run: () => askAI('explain', getSelText() || getCode()) },
-    { id: 'refactor', label: '♻ Refactor selection', run: requestRefactor },
-    { id: 'comment-ai', label: '💬 Add comments (AI)', run: () => askAI('comment', getSelText() || getCode()) },
-    { id: 'comment-new', label: '📌 Comment on line', run: () => setShowComments(true) },
-    { id: 'snapshot', label: '💾 Save snapshot', hint: settings.keys.snapshot, run: () => setSnapSignal((n) => n + 1) },
-    { id: 'wrap', label: '↩ Toggle word wrap', run: () => updateSettings({ wrap: !settings.wrap }) },
-    { id: 'theme', label: '🌗 Toggle light / dark theme', run: toggleTheme },
-    { id: 'files', label: '📁 New file', run: addFile },
-    { id: 'explorer', label: '🗂 Toggle explorer', run: () => setShowExplorer((s) => !s) },
-    { id: 'output', label: '▤ Toggle output panel', run: () => openPanel('output') },
-    { id: 'terminal', label: '>_ Toggle terminal', run: () => openPanel('terminal') },
-    { id: 'versions', label: '🕓 Toggle version history', run: () => setShowVersions((s) => !s) },
-    { id: 'settings', label: '⚙ Settings', run: () => setShowSettings(true) },
-    { id: 'clear', label: '🧹 Clear output', run: clearOutput },
+    { id: 'run', label: 'Run code', icon: <Play size={15} />, hint: settings.keys.run, run },
+    { id: 'explain', label: 'Explain selection / file', icon: <Sparkles size={15} />, hint: settings.keys.explain, run: () => askAI('explain', getSelText() || getCode()) },
+    { id: 'refactor', label: 'Refactor selection', icon: <Wand2 size={15} />, run: requestRefactor },
+    { id: 'comment-ai', label: 'Add comments (AI)', icon: <MessageSquare size={15} />, run: () => askAI('comment', getSelText() || getCode()) },
+    { id: 'comment-new', label: 'Comment on line', icon: <MapPin size={15} />, run: () => setShowComments(true) },
+    { id: 'snapshot', label: 'Save snapshot', icon: <Save size={15} />, hint: settings.keys.snapshot, run: () => setSnapSignal((n) => n + 1) },
+    { id: 'wrap', label: 'Toggle word wrap', icon: <WrapText size={15} />, run: () => updateSettings({ wrap: !settings.wrap }) },
+    { id: 'theme', label: 'Toggle light / dark theme', icon: <SunMoon size={15} />, run: toggleTheme },
+    { id: 'files', label: 'New file', icon: <FilePlus size={15} />, run: addFile },
+    { id: 'explorer', label: 'Toggle explorer', icon: <FolderTree size={15} />, run: () => setShowExplorer((s) => !s) },
+    { id: 'output', label: 'Toggle output panel', icon: <PanelBottom size={15} />, run: () => openPanel('output') },
+    { id: 'terminal', label: 'Toggle terminal', icon: <SquareTerminal size={15} />, run: () => openPanel('terminal') },
+    { id: 'versions', label: 'Toggle version history', icon: <History size={15} />, run: () => setShowVersions((s) => !s) },
+    { id: 'settings', label: 'Settings', icon: <Settings size={15} />, run: () => setShowSettings(true) },
+    { id: 'clear', label: 'Clear output', icon: <Eraser size={15} />, run: clearOutput },
   ];
   const filtered = commands.filter((c) => c.label.toLowerCase().includes(q.trim().toLowerCase()));
   const onPaletteKey = (e) => {
@@ -416,20 +440,21 @@ export default function RoomPage() {
     <div className="room">
       <header className="bar">
         <div className="bar-title">
-          <Link to="/" className="back-link" title="Back to dashboard" aria-label="Back">←</Link>
+          <Link to="/" className="back-link" title="Back to dashboard" aria-label="Back"><ArrowLeft size={18} /></Link>
           <b>{room.title}</b>
           <span className="chip chip-lang">{room.language}</span>
           <span className={`chip ${ROLE_CLASS[room.role] || ''}`}>you are {room.role}</span>
           {followId != null && (
             <span className="chip follow-chip" title="Click the avatar again to stop following" onClick={() => setFollowId(null)} style={{ cursor: 'pointer' }}>
-              👀 following {collab.peers.find((p) => p.clientId === followId)?.name || 'peer'}
+              <Eye size={14} /> following {collab.peers.find((p) => p.clientId === followId)?.name || 'peer'}
             </span>
           )}
         </div>
         <div className="actions">
           <PresenceBar peers={collab.peers} status={collab.status} onFollow={toggleFollow} activeId={followId} />
-          <button className="primary" onClick={() => run()}>▶ Run</button>
-          <button onClick={() => askAI('explain', getSelText() || getCode())} title="Explain the selected code (or the whole file) with AI">✨ Explain</button>
+          <CallControls call={call} />
+          <button className="primary" onClick={() => run()}><Play size={15} /> Run</button>
+          <button onClick={() => askAI('explain', getSelText() || getCode())} title="Explain the selected code (or the whole file) with AI"><Sparkles size={15} /> Explain</button>
           {room.shareToken && <button title="Invite link, roles and members" onClick={() => setShowShare(true)}>Share</button>}
         </div>
       </header>
@@ -439,9 +464,9 @@ export default function RoomPage() {
 
       {sel && (
         <div className="ai-float" style={{ top: Math.max(58, sel.top - 46), left: sel.left }}>
-          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('explain', sel.text)}>✨ Explain</button>
-          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={requestRefactor}>♻ Refactor</button>
-          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('comment', sel.text)}>💬 Comment</button>
+          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('explain', sel.text)}><Sparkles size={14} /> Explain</button>
+          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={requestRefactor}><Wand2 size={14} /> Refactor</button>
+          <button className="tool-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => askAI('comment', sel.text)}><MessageSquare size={14} /> Comment</button>
         </div>
       )}
 
@@ -459,7 +484,7 @@ export default function RoomPage() {
             <ul className="palette-list">
               {filtered.map((c, i) => (
                 <li key={c.id} className={i === active ? 'active' : ''} onMouseEnter={() => setActive(i)} onClick={() => { c.run(); setPalette(false); }}>
-                  <span>{c.label}</span>{c.hint && <kbd>{c.hint}</kbd>}
+                  <span className="palette-label">{c.icon}{c.label}</span>{c.hint && <kbd>{c.hint}</kbd>}
                 </li>
               ))}
               {!filtered.length && <li className="muted">No matching commands</li>}
@@ -468,21 +493,29 @@ export default function RoomPage() {
         </div>
       )}
 
+      {callToasts.length > 0 && (
+        <div className="call-toasts">
+          {callToasts.map((t) => (
+            <div key={t.id} className="call-toast"><Headset size={14} /> {t.name} joined the call</div>
+          ))}
+        </div>
+      )}
+
       <div className="main">
         <nav className="activity" aria-label="Activity bar">
-          <button className={`activity-btn${showExplorer ? ' active' : ''}`} onClick={() => setShowExplorer((s) => !s)} title="Explorer">🗂</button>
-          <button className={`activity-btn${showVersions ? ' active' : ''}`} onClick={() => setShowVersions((s) => !s)} title="Version history">🕓</button>
+          <button className={`activity-btn${showExplorer ? ' active' : ''}`} onClick={() => setShowExplorer((s) => !s)} title="Explorer"><FolderTree size={22} /></button>
+          <button className={`activity-btn${showVersions ? ' active' : ''}`} onClick={() => setShowVersions((s) => !s)} title="Version history"><History size={22} /></button>
           <button className={`activity-btn${showComments ? ' active' : ''}`} onClick={() => setShowComments((s) => !s)} title="Comments">
-            💬{unresolved > 0 && <span className="activity-badge">{unresolved}</span>}
+            <MessageSquare size={22} />{unresolved > 0 && <span className="activity-badge">{unresolved}</span>}
           </button>
-          <button className={`activity-btn${showBottom && bottomTab === 'output' ? ' active' : ''}`} onClick={() => openPanel('output')} title="Output panel">▤</button>
-          <button className={`activity-btn${showBottom && bottomTab === 'terminal' ? ' active' : ''}`} onClick={() => openPanel('terminal')} title="Terminal">&gt;_</button>
+          <button className={`activity-btn${showBottom && bottomTab === 'output' ? ' active' : ''}`} onClick={() => openPanel('output')} title="Output panel"><PanelBottom size={22} /></button>
+          <button className={`activity-btn${showBottom && bottomTab === 'terminal' ? ' active' : ''}`} onClick={() => openPanel('terminal')} title="Terminal"><SquareTerminal size={22} /></button>
           <div className="activity-spacer" />
-          <button className="activity-btn" onClick={() => { setQ(''); setActive(0); setPalette(true); }} title="Command palette (Ctrl+K)">⌘</button>
+          <button className="activity-btn" onClick={() => { setQ(''); setActive(0); setPalette(true); }} title="Command palette (Ctrl+K)"><Command size={22} /></button>
           <button className="activity-btn" onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
-            {theme === 'dark' ? '☀' : '🌙'}
+            {theme === 'dark' ? <Sun size={22} /> : <Moon size={22} />}
           </button>
-          <button className="activity-btn" onClick={() => setShowSettings(true)} title="Settings">⚙</button>
+          <button className="activity-btn" onClick={() => setShowSettings(true)} title="Settings"><Settings size={22} /></button>
         </nav>
         {showExplorer && (
           <>
@@ -512,6 +545,9 @@ export default function RoomPage() {
             onDelete={removeFile}
             onImport={importFiles}
           />
+
+          <div className="editor-body">
+            <div className="editor-stack">
           {collab.ready && activeText
             ? (
               <CollabEditor
@@ -550,7 +586,7 @@ export default function RoomPage() {
                   <button className={`panel-tab${bottomTab === 'output' ? ' active' : ''}`} onClick={() => setBottomTab('output')}>Output</button>
                   <button className={`panel-tab${bottomTab === 'terminal' ? ' active' : ''}`} onClick={() => setBottomTab('terminal')}>Terminal</button>
                   <span className="panel-spacer" />
-                  <button className="panel-x" onClick={() => setShowBottom(false)} title="Hide panel">✕</button>
+                  <button className="panel-x" onClick={() => setShowBottom(false)} title="Hide panel"><X size={15} /></button>
                 </div>
                 <div className="panel-body">
                   {bottomTab === 'output' ? (
@@ -599,12 +635,24 @@ export default function RoomPage() {
               </div>
             </>
           )}
+            </div>
+
+            {showVersions && (
+              <aside className="version-drawer" style={{ width: sideW }}>
+                <div className="version-drawer-head">
+                  <span>Version history</span>
+                  <button className="panel-x" onClick={() => setShowVersions(false)} title="Hide version history"><X size={15} /></button>
+                </div>
+                <VersionPanel roomId={roomId} canWrite={canWrite} fileId={activeFileId} getCurrentText={getCode} saveSignal={snapSignal} />
+              </aside>
+            )}
+          </div>
         </div>
-        {(showVersions || showComments) && (
+        {(call.inCall || showComments) && (
           <>
             <Splitter orientation="vertical" invert value={sideW} min={240} max={560} onChange={setSideW} />
             <aside className="side" style={{ width: sideW }}>
-              {showVersions && <VersionPanel roomId={roomId} canWrite={canWrite} fileId={activeFileId} getCurrentText={getCode} saveSignal={snapSignal} />}
+              {call.inCall && <CallPanel call={call} peers={collab.peers} me={me} myId={collab.awareness?.clientID} />}
               {showComments && (
                 <CommentsPanel
                   comments={comments}
@@ -620,8 +668,6 @@ export default function RoomPage() {
         )}
       </div>
 
-      <CallBar call={call} peers={collab.peers} me={me} />
-
       <footer className="statusbar">
         <div className="sb-left">
           <span className="sb-item">{room.language}</span>
@@ -636,7 +682,7 @@ export default function RoomPage() {
           <span className="sb-item">Spaces: {settings.tabSize}</span>
           <span className="sb-item">UTF-8</span>
           <span className="sb-item clickable" onClick={() => updateSettings({ wrap: !settings.wrap })} title="Toggle word wrap">Wrap: {settings.wrap ? 'on' : 'off'}</span>
-          <span className="sb-item" title="People in this room">👥 {collab.peers.length}</span>
+          <span className="sb-item" title="People in this room"><Users size={12} /> {collab.peers.length}</span>
         </div>
       </footer>
     </div>

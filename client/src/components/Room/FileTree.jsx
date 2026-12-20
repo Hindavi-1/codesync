@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ChevronRight, ChevronDown, Folder, FolderOpen, Plus, Upload, FolderUp, Download, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react';
 
 // Monogram per extension so a row still reads as a file at a glance (VS Code shows type icons).
 const ICON = {
@@ -67,8 +68,8 @@ function Branch({ node, prefix, depth, collapsed, onToggle, activeId, onSelect, 
         return (
           <div key={`d:${path}`}>
             <div className="ex-row ex-folder" style={{ paddingLeft: 10 + depth * 13 }} onClick={() => onToggle(path)} title={path}>
-              <span className="ex-chevron">{closed ? '▸' : '▾'}</span>
-              <span className="ex-folder-icon">{closed ? '📁' : '📂'}</span>
+              <span className="ex-chevron">{closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</span>
+              <span className="ex-folder-icon">{closed ? <Folder size={14} /> : <FolderOpen size={14} />}</span>
               <span className="ex-label">{name}</span>
             </div>
             {!closed && (
@@ -103,7 +104,7 @@ function Branch({ node, prefix, depth, collapsed, onToggle, activeId, onSelect, 
               title="Delete file"
               onClick={(e) => { e.stopPropagation(); if (confirm(`Delete ${f.path}? This cannot be undone.`)) onDelete(f.id); }}
             >
-              ×
+              <X size={13} />
             </button>
           )}
         </div>
@@ -137,13 +138,13 @@ export default function FileTree({ files, activeId, onSelect, canWrite, onAdd, o
         <div className="ex-actions">
           {canWrite && (
             <>
-              <button className="ex-act" title="New file" onClick={onAdd}>+</button>
-              <button className="ex-act" title="Upload files" onClick={() => filesInput.current?.click()}>⬆</button>
-              <button className="ex-act" title="Upload a folder" onClick={() => folderInput.current?.click()}>📁</button>
+              <button className="ex-act" title="New file" onClick={onAdd}><Plus size={15} /></button>
+              <button className="ex-act" title="Upload files" onClick={() => filesInput.current?.click()}><Upload size={15} /></button>
+              <button className="ex-act" title="Upload a folder" onClick={() => folderInput.current?.click()}><FolderUp size={15} /></button>
             </>
           )}
-          <button className="ex-act" title="Download room as ZIP" onClick={onDownload} disabled={!files.length}>⬇</button>
-          {canWrite && <button className="ex-act" title={allClosed ? 'Expand all' : 'Collapse all'} onClick={toggleAll}>{allClosed ? '⇕' : '⇅'}</button>}
+          <button className="ex-act" title="Download room as ZIP" onClick={onDownload} disabled={!files.length}><Download size={15} /></button>
+          {canWrite && <button className="ex-act" title={allClosed ? 'Expand all' : 'Collapse all'} onClick={toggleAll}>{allClosed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}</button>}
         </div>
       </div>
       <div className="ex-tree">
